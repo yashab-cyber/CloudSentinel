@@ -4,9 +4,25 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from email_validator import validate_email
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from app.core.config import get_settings
+
+
+def _validate_email_address(value: str) -> str:
+    cfg = get_settings()
+    result = validate_email(
+        value,
+        check_deliverability=False,
+        test_environment=(cfg.app_env in ("test", "development")),
+    )
+    return result.normalized
+
+
+ValidatedEmail = Annotated[str, AfterValidator(_validate_email_address)]
 
 
 class ORMModel(BaseModel):
@@ -16,14 +32,14 @@ class ORMModel(BaseModel):
 # --- Auth & Organization ---
 
 class RegisterRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
     password: str = Field(min_length=10, max_length=128)
     full_name: str = Field(min_length=2, max_length=200)
     organization_name: str = Field(min_length=2, max_length=200)
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
     password: str = Field(min_length=1, max_length=128)
     organization_id: uuid.UUID | None = None
     mfa_code: str | None = Field(default=None, max_length=20)
@@ -38,7 +54,7 @@ class VerifyEmailRequest(BaseModel):
 
 
 class PasswordResetRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
 
 
 class PasswordResetConfirmRequest(BaseModel):
@@ -52,7 +68,7 @@ class MFAEnableRequest(BaseModel):
 
 class UserSummary(ORMModel):
     id: uuid.UUID
-    email: EmailStr
+    email: ValidatedEmail
     full_name: str
     email_verified: bool
     mfa_enabled: bool
@@ -76,7 +92,7 @@ class AuthTokenResponse(BaseModel):
 
 
 class MemberInviteRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
     full_name: str = Field(min_length=2, max_length=200)
     password: str = Field(min_length=10, max_length=128)
     role_name: Literal[

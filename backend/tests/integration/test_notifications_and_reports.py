@@ -37,7 +37,11 @@ async def test_notification_dispatch_deduplication_and_retry(db_session):
     )
     await db_session.flush()
 
-    mock_resp = httpx.Response(200, json={"ok": True})
+    mock_resp = httpx.Response(
+        200,
+        json={"ok": True},
+        request=httpx.Request("POST", "https://hooks.example.com/alert"),
+    )
     dispatcher = NotificationDispatcher()
     with patch("app.adapters.notifications.dispatcher.safe_http_request", new=AsyncMock(return_value=mock_resp)):
         first = await dispatcher.dispatch_event(

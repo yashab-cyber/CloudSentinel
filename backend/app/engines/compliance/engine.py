@@ -247,7 +247,7 @@ class ComplianceEngine:
             control_results_json=control_results,
             disclaimer=(
                 "Technical control evaluation derived from automated cloud asset configuration "
-                "and rule execution evidence. Does not constitute formal legal or regulatory certification."
+                "and rule execution evidence; it does not constitute formal legal or regulatory certification."
             ),
         )
         db.add(assessment)

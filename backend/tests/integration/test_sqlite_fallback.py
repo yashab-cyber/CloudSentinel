@@ -50,7 +50,7 @@ async def test_sqlite_fallback_when_postgres_unavailable(monkeypatch, tmp_path):
             sess = UserSession(
                 user_id=user.id,
                 organization_id=org.id,
-                refresh_token_hash="abc123",
+                refresh_jti_hash="abc123",
                 access_jti="jti-1",
                 expires_at=utcnow() + timedelta(days=1),
             )
