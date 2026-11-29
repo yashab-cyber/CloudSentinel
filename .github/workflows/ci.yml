@@ -106,13 +106,13 @@ jobs:
           docker build -t cloudsentinel/backend:ci ./backend
           docker build -t cloudsentinel/frontend:ci ./frontend
       - name: Scan backend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: cloudsentinel/backend:ci
           severity: CRITICAL,HIGH
           exit-code: "0"
       - name: Scan frontend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: cloudsentinel/frontend:ci
           severity: CRITICAL,HIGH
