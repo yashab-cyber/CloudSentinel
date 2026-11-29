@@ -243,9 +243,10 @@ class AuthService:
         if sess is None or sess.revoked_at is not None or sess.expires_at <= utcnow():
             raise AuthenticationError("Session expired or revoked.")
         if sess.refresh_jti_hash != hash_token(payload["jti"]):
-            # Possible refresh token reuse — revoke entire session
+            # Possible refresh token reuse — commit revocation before raising so the
+            # route's HTTP 401 exception rollback does not undo session termination.
             sess.revoked_at = utcnow()
-            await db.flush()
+            await db.commit()
             raise AuthenticationError("Refresh token replay detected; session revoked.")
 
         user = (await db.execute(select(User).where(User.id == sess.user_id))).scalar_one()

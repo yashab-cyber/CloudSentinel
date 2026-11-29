@@ -51,7 +51,6 @@ async def test_sqlite_fallback_when_postgres_unavailable(monkeypatch, tmp_path):
                 user_id=user.id,
                 organization_id=org.id,
                 refresh_jti_hash="abc123",
-                access_jti="jti-1",
                 expires_at=utcnow() + timedelta(days=1),
             )
             session.add(sess)
@@ -60,7 +59,7 @@ async def test_sqlite_fallback_when_postgres_unavailable(monkeypatch, tmp_path):
         async with factory() as session:
             loaded = (
                 await session.execute(
-                    select(UserSession).where(UserSession.access_jti == "jti-1")
+                    select(UserSession).where(UserSession.refresh_jti_hash == "abc123")
                 )
             ).scalar_one()
             # UTCDateTime guarantees timezone-aware comparison works identically on SQLite
