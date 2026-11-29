@@ -22,7 +22,7 @@ from app.db.models import (
     ScheduledScan,
     ThreatFeed,
 )
-from app.db.session import get_async_session_factory
+from app.db.session import get_async_session_factory, initialize_database
 from app.engines.reporting.engine import ReportingEngine
 from app.engines.threat_intel.engine import ThreatIntelEngine
 from app.services.scan_orchestrator import ScanOrchestrator
@@ -46,6 +46,7 @@ def _run_async(coro: Any) -> Any:
 
 
 async def _scan_account_async(account_id: str) -> dict[str, Any]:
+    await initialize_database()
     factory = get_async_session_factory()
     async with factory() as db:
         account = (
@@ -101,6 +102,7 @@ def record_dead_letter(task_name: str, payload: dict[str, Any], error: str) -> d
 
 
 async def _sync_feed_async(feed_id: str) -> int:
+    await initialize_database()
     factory = get_async_session_factory()
     async with factory() as db:
         feed = (
@@ -119,6 +121,7 @@ def sync_threat_feed_task(self, feed_id: str) -> int:
 
 
 async def _retry_notifications_async() -> int:
+    await initialize_database()
     factory = get_async_session_factory()
     async with factory() as db:
         now = utcnow()
@@ -144,6 +147,7 @@ def retry_pending_notifications() -> int:
 
 
 async def _dispatch_scheduled_async() -> int:
+    await initialize_database()
     factory = get_async_session_factory()
     async with factory() as db:
         now = utcnow()
@@ -182,6 +186,7 @@ def dispatch_due_scheduled_jobs() -> int:
 
 
 async def _enforce_retention_async() -> dict[str, int]:
+    await initialize_database()
     factory = get_async_session_factory()
     deleted_counts = {"events": 0, "snapshots": 0, "audit_logs": 0}
     async with factory() as db:

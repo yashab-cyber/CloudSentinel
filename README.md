@@ -118,13 +118,13 @@ Endpoints exposed locally:
 
 ### Option 2: Local Development From Source
 
-1. **Backend & Workers**:
+2. **Backend & Workers**:
    ```bash
    cd backend
    python3 -m venv .venv && source .venv/bin/activate
    pip install -r requirements.txt
-   export DATABASE_URL="postgresql+asyncpg://cloudsentinel:cloudsentinel_dev@localhost:5432/cloudsentinel"
-   export DATABASE_SYNC_URL="postgresql+psycopg2://cloudsentinel:cloudsentinel_dev@localhost:5432/cloudsentinel"
+   # Uses PostgreSQL when available, or automatically falls back to SQLite (./data/cloudsentinel.db)
+   # if PostgreSQL is not running and DB_FALLBACK_TO_SQLITE=true
    alembic upgrade head
    uvicorn app.main:app --reload --port 8000
    ```

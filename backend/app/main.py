@@ -14,7 +14,12 @@ from app.core.logging import configure_logging
 from app.core.metrics import metrics, setup_opentelemetry
 from app.core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
 from app.core.rate_limit import get_rate_limiter
-from app.db.session import dispose_engines, get_async_session_factory
+from app.db.session import (
+    dispose_engines,
+    get_active_dialect,
+    get_async_session_factory,
+    initialize_database,
+)
 
 
 @asynccontextmanager
@@ -23,6 +28,7 @@ async def lifespan(app: FastAPI):
     cfg.validate_production_safety()
     configure_logging(cfg.log_level, cfg.log_format)
     setup_opentelemetry(cfg)
+    await initialize_database()
     yield
     await get_rate_limiter().close()
     await dispose_engines()
@@ -61,10 +67,11 @@ def create_app() -> FastAPI:
 
     @app.get("/ready", tags=["Health"])
     async def readiness():
+        await initialize_database()
         factory = get_async_session_factory()
         async with factory() as db:
             await db.execute(text("SELECT 1"))
-        return {"status": "ready", "database": "connected"}
+        return {"status": "ready", "database": "connected", "dialect": get_active_dialect()}
 
     @app.get("/metrics", tags=["Observability"])
     async def prometheus_metrics():

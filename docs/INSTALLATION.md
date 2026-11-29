@@ -13,8 +13,8 @@ This guide covers deploying CloudSentinel using **Docker Compose** (recommended 
 ### Local Source Installation
 - **Python** 3.12+
 - **Node.js** 22+ and **npm** 10+
-- **PostgreSQL** 16+ (with `plpgsql` and English text-search dictionary support)
-- **Redis** 7+ (optional for unit tests; required in multi-worker production deployments for distributed rate limiting, token revocation cache, and Celery queues)
+- **PostgreSQL** 16+ (primary recommended database; if PostgreSQL is unavailable locally, CloudSentinel automatically falls back to **SQLite** at `./data/cloudsentinel.db` when `DB_FALLBACK_TO_SQLITE=true`)
+- **Redis** 7+ (optional for local development/tests; falls back to in-memory rate limiting; required for multi-worker Celery production queues)
 - **Open Policy Agent (OPA)** binary or container (optional; falls back cleanly to embedded Rego evaluation when unreachable)
 
 ---

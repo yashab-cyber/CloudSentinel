@@ -53,9 +53,10 @@ export function SeverityDistributionChart({
           <Bar
             dataKey="count"
             cursor={onSelectSeverity ? "pointer" : "default"}
-            onClick={(entry) => {
-              if (onSelectSeverity && entry?.severity) {
-                onSelectSeverity(String(entry.severity));
+            onClick={(_bar, index) => {
+              const row = data[index];
+              if (onSelectSeverity && row?.severity) {
+                onSelectSeverity(String(row.severity));
               }
             }}
           >
@@ -96,9 +97,10 @@ export function ProviderPostureChart({
             name="Posture Score"
             fill="#06B6D4"
             cursor={onSelectProvider ? "pointer" : "default"}
-            onClick={(entry) => {
-              if (onSelectProvider && entry?.provider) {
-                onSelectProvider(String(entry.provider));
+            onClick={(_bar, index) => {
+              const row = data[index];
+              if (onSelectProvider && row?.provider) {
+                onSelectProvider(String(row.provider));
               }
             }}
           />

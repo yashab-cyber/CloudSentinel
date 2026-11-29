@@ -8,7 +8,6 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
-    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -20,7 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import JSON_TYPE, TSVECTOR_TYPE, Base, TimestampMixin, UUIDPrimaryKeyMixin, utcnow
+from app.db.base import JSON_TYPE, TSVECTOR_TYPE, Base, TimestampMixin, UTCDateTime, UUIDPrimaryKeyMixin, utcnow
 
 
 # ---------------------------------------------------------------------------
@@ -40,7 +39,7 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     mfa_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     mfa_recovery_codes_hash: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     oidc_subject: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     memberships: Mapped[list[OrganizationMember]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -130,8 +129,8 @@ class UserSession(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     refresh_jti_hash: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class AuthToken(Base, UUIDPrimaryKeyMixin):
@@ -142,9 +141,9 @@ class AuthToken(Base, UUIDPrimaryKeyMixin):
     )
     token_type: Mapped[str] = mapped_column(String(40), nullable=False)  # verify_email | reset_password
     token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 # ---------------------------------------------------------------------------
@@ -169,8 +168,8 @@ class CloudAccount(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     health_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     granted_permissions: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     posture_score: Mapped[float] = mapped_column(Float, default=100.0, nullable=False)
-    last_validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_scan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_validated_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    last_scan_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
 
     credentials: Mapped[list[CloudCredential]] = relationship(
@@ -191,8 +190,8 @@ class CloudCredential(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     encrypted_payload: Mapped[str] = mapped_column(Text, nullable=False)
     key_version: Mapped[str] = mapped_column(String(32), default="v1", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rotated_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     cloud_account: Mapped[CloudAccount] = relationship(back_populates="credentials")
 
@@ -222,8 +221,8 @@ class CloudResource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     is_public: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     criticality: Mapped[str] = mapped_column(String(32), default="medium", nullable=False)
     ownership_metadata: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
-    first_discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    first_discovered_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     search_vector: Mapped[str | None] = mapped_column(TSVECTOR_TYPE, nullable=True)
 
@@ -245,7 +244,7 @@ class ResourceRelationship(Base, UUIDPrimaryKeyMixin):
     )
     relationship_type: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 class ResourceSnapshot(Base, UUIDPrimaryKeyMixin):
@@ -260,7 +259,7 @@ class ResourceSnapshot(Base, UUIDPrimaryKeyMixin):
     config_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     configuration: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
     diff_summary: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
-    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    captured_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False, index=True)
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +312,7 @@ class RuleExecution(Base, UUIDPrimaryKeyMixin):
     outcome: Mapped[str] = mapped_column(String(32), nullable=False)  # passed | failed | error | skipped
     duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    evaluated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False, index=True)
 
 
 class Finding(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -359,9 +358,9 @@ class Finding(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     remediation_action_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
     standards_mappings: Mapped[list[dict[str, str]]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     suppression_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    first_detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_detected_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     search_vector: Mapped[str | None] = mapped_column(TSVECTOR_TYPE, nullable=True)
 
     evidence_items: Mapped[list[FindingEvidence]] = relationship(
@@ -382,7 +381,7 @@ class FindingEvidence(Base, UUIDPrimaryKeyMixin):
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
     artifact_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    collected_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
 
     finding: Mapped[Finding] = relationship(back_populates="evidence_items")
 
@@ -409,7 +408,7 @@ class CloudEvent(Base, UUIDPrimaryKeyMixin):
     event_dedup_key: Mapped[str] = mapped_column(String(255), nullable=False)
     provider: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     region: Mapped[str] = mapped_column(String(64), default="global", nullable=False, index=True)
-    event_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    event_time: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, index=True)
     event_type: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     action: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     actor_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
@@ -449,8 +448,8 @@ class Incident(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     severity: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     confidence: Mapped[float] = mapped_column(Float, default=0.75, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="new", nullable=False, index=True)
-    first_detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    first_detected_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     affected_asset_ids: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     associated_identities: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     evidence_summary: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
@@ -460,7 +459,7 @@ class Incident(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     false_positive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolution_history: Mapped[list[dict[str, Any]]] = mapped_column(JSON_TYPE, default=list, nullable=False)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     search_vector: Mapped[str | None] = mapped_column(TSVECTOR_TYPE, nullable=True)
 
     timeline: Mapped[list[IncidentTimeline]] = relationship(
@@ -497,7 +496,7 @@ class IncidentLink(Base, UUIDPrimaryKeyMixin):
         Uuid(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
     )
     link_type: Mapped[str] = mapped_column(String(64), default="related", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 class IncidentTimeline(Base, UUIDPrimaryKeyMixin):
@@ -509,7 +508,7 @@ class IncidentTimeline(Base, UUIDPrimaryKeyMixin):
     incident_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    event_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    event_time: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, index=True)
     entry_type: Mapped[str] = mapped_column(String(64), nullable=False)  # event | finding | status_change | note | remediation
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -535,7 +534,7 @@ class InvestigationNote(Base, UUIDPrimaryKeyMixin):
     )
     author_email: Mapped[str] = mapped_column(String(320), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
 
     incident: Mapped[Incident] = relationship(back_populates="notes")
 
@@ -569,7 +568,7 @@ class AIInvestigation(Base, UUIDPrimaryKeyMixin):
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     recommended_next_steps: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     summary_answer: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False, index=True)
 
 
 class ThreatFeed(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -585,7 +584,7 @@ class ThreatFeed(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     auth_header_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     poll_interval_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
-    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     last_status: Mapped[str] = mapped_column(String(64), default="never_synced", nullable=False)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     indicator_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -610,8 +609,8 @@ class ThreatIndicator(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     severity: Mapped[str] = mapped_column(String(32), default="high", nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     tags: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list, nullable=False)
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
     is_false_positive: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     false_positive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -663,7 +662,7 @@ class ComplianceAssessment(Base, UUIDPrimaryKeyMixin):
     cloud_account_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("cloud_accounts.id", ondelete="SET NULL"), nullable=True
     )
-    assessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    assessed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False, index=True)
     overall_score: Mapped[float] = mapped_column(Float, nullable=False)
     passed_controls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     failed_controls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -718,8 +717,8 @@ class RemediationAction(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     executed_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    rolled_back_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    executed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    rolled_back_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     approvals: Mapped[list[RemediationApproval]] = relationship(
         back_populates="remediation", cascade="all, delete-orphan"
@@ -742,7 +741,7 @@ class RemediationApproval(Base, UUIDPrimaryKeyMixin):
     decision: Mapped[str] = mapped_column(String(32), nullable=False)  # approved | rejected
     justification: Mapped[str] = mapped_column(Text, nullable=False)
     is_emergency: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
 
     remediation: Mapped[RemediationAction] = relationship(back_populates="approvals")
 
@@ -787,9 +786,9 @@ class NotificationDelivery(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False, index=True)  # pending | delivered | failed | suppressed
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class AuditLog(Base, UUIDPrimaryKeyMixin):
@@ -810,7 +809,7 @@ class AuditLog(Base, UUIDPrimaryKeyMixin):
     details_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
     prev_hash: Mapped[str] = mapped_column(String(64), default="0" * 64, nullable=False)
     entry_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False, index=True)
 
 
 class Report(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -830,7 +829,7 @@ class Report(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(32), default="ready", nullable=False)
     object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     file_size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    generated_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class ScheduledScan(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -847,8 +846,8 @@ class ScheduledScan(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     cron_expression: Mapped[str] = mapped_column(String(100), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     config_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class Integration(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -863,7 +862,7 @@ class Integration(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(32), default="configured", nullable=False)
     config_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
     encrypted_secrets: Mapped[str | None] = mapped_column(Text, nullable=True)
-    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

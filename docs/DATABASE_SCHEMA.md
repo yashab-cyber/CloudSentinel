@@ -2,6 +2,8 @@
 
 CloudSentinel uses a normalized PostgreSQL 16+ relational schema defined in `backend/app/db/models.py` (38 tables) and managed via Alembic (`backend/alembic/versions/20261130_0001_initial_schema.py`).
 
+> **Zero-Dependency SQLite Fallback**: When PostgreSQL is not running or unavailable and `DB_FALLBACK_TO_SQLITE=true` (default), CloudSentinel automatically falls back to SQLite (`sqlite+aiosqlite` at `SQLITE_DATABASE_PATH=./data/cloudsentinel.db`) with `PRAGMA foreign_keys=ON`, WAL journaling, dialect-portable `JSON_TYPE`, `TSVECTOR_TYPE`, and `UTCDateTime` types, and automatic schema initialization on startup. You can also configure SQLite directly via `DATABASE_URL=sqlite+aiosqlite:///./data/cloudsentinel.db`.
+
 ---
 
 ## 1. Entity Relationship Overview

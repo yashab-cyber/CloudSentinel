@@ -14,8 +14,8 @@ Use this reference to diagnose common configuration, cloud integration, policy e
   ```
 
 ### `GET /ready` fails or returns HTTP 500
-- **Cause**: PostgreSQL is unreachable, credentials in `DATABASE_URL` / `DATABASE_SYNC_URL` mismatch, or Alembic migrations have not been applied.
-- **Resolution**: Verify PostgreSQL connectivity and run `cd backend && alembic upgrade head`.
+- **Cause**: PostgreSQL is unreachable and `DB_FALLBACK_TO_SQLITE=false`, credentials in `DATABASE_URL` / `DATABASE_SYNC_URL` mismatch, or Alembic migrations have not been applied.
+- **Resolution**: Verify PostgreSQL connectivity and run `cd backend && alembic upgrade head`. For local environments without PostgreSQL, leave `DB_FALLBACK_TO_SQLITE=true` (default) or set `DATABASE_URL=sqlite+aiosqlite:///./data/cloudsentinel.db`.
 
 ---
 

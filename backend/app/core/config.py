@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -29,6 +30,8 @@ class Settings(BaseSettings):
     database_sync_url: str = (
         "postgresql+psycopg2://cloudsentinel:cloudsentinel@localhost:5432/cloudsentinel"
     )
+    db_fallback_to_sqlite: bool = True
+    sqlite_database_path: str = "./data/cloudsentinel.db"
     db_pool_size: int = 20
     db_max_overflow: int = 10
     db_echo: bool = False
@@ -112,6 +115,16 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def sqlite_database_url(self) -> str:
+        resolved = Path(self.sqlite_database_path).expanduser().resolve()
+        return f"sqlite+aiosqlite:///{resolved}"
+
+    @property
+    def sqlite_database_sync_url(self) -> str:
+        resolved = Path(self.sqlite_database_path).expanduser().resolve()
+        return f"sqlite:///{resolved}"
 
     @property
     def is_production(self) -> bool:
