@@ -68,6 +68,6 @@ jobs:
             NEXT_PUBLIC_API_URL=/api/v1
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
