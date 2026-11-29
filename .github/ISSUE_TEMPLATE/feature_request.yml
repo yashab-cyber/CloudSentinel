@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new capability, cloud integration, or workflow improvement for CloudSentinel.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Security Use Case
+      description: What operational or security posture challenge does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Design
+      description: Describe desired API endpoints, adapter interfaces, UI views, or security guardrails.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Security Guardrail Alignment
+      options:
+        - label: Maintains read-only defaults for connected cloud accounts
+        - label: Enforces tenant isolation and RBAC on backend endpoints

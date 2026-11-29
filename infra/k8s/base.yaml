@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudsentinel
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cloudsentinel-config
+  namespace: cloudsentinel
+data:
+  APP_ENV: "production"
+  LOG_FORMAT: "json"
+  OPA_URL: "http://opa:8181"
+  REDIS_URL: "redis://redis:6379/0"
+  CELERY_BROKER_URL: "redis://redis:6379/1"
+  CELERY_RESULT_BACKEND: "redis://redis:6379/2"
+  ENABLE_HSTS: "true"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cloudsentinel-secrets-template
+  namespace: cloudsentinel
+type: Opaque
+stringData:
+  DATABASE_URL: "postgresql+asyncpg://cloudsentinel:REPLACE_ME@postgres:5432/cloudsentinel"
+  DATABASE_SYNC_URL: "postgresql+psycopg2://cloudsentinel:REPLACE_ME@postgres:5432/cloudsentinel"
+  JWT_SECRET_KEY: "REPLACE_WITH_64_CHAR_RANDOM_SECRET"
+  CREDENTIAL_ENCRYPTION_KEY: "REPLACE_WITH_32_BYTE_MASTER_KEY"

@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: CloudSentinel
+    orgId: 1
+    folder: CloudSentinel
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

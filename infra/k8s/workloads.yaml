@@ -1,0 +1,179 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudsentinel-backend
+  namespace: cloudsentinel
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloudsentinel-backend
+  template:
+    metadata:
+      labels:
+        app: cloudsentinel-backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: api
+          image: cloudsentinel/backend:latest
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: cloudsentinel-config
+            - secretRef:
+                name: cloudsentinel-secrets-template
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudsentinel-backend
+  namespace: cloudsentinel
+spec:
+  selector:
+    app: cloudsentinel-backend
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudsentinel-worker
+  namespace: cloudsentinel
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloudsentinel-worker
+  template:
+    metadata:
+      labels:
+        app: cloudsentinel-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: worker
+          image: cloudsentinel/backend:latest
+          command: ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "default,scans,notifications,reports", "--loglevel=info"]
+          envFrom:
+            - configMapRef:
+                name: cloudsentinel-config
+            - secretRef:
+                name: cloudsentinel-secrets-template
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudsentinel-frontend
+  namespace: cloudsentinel
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloudsentinel-frontend
+  template:
+    metadata:
+      labels:
+        app: cloudsentinel-frontend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: frontend
+          image: cloudsentinel/frontend:latest
+          ports:
+            - containerPort: 3000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudsentinel-frontend
+  namespace: cloudsentinel
+spec:
+  selector:
+    app: cloudsentinel-frontend
+  ports:
+    - port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opa
+  namespace: cloudsentinel
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: opa
+  template:
+    metadata:
+      labels:
+        app: opa
+    spec:
+      containers:
+        - name: opa
+          image: openpolicyagent/opa:latest
+          args: ["run", "--server", "--addr", ":8181"]
+          ports:
+            - containerPort: 8181
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa
+  namespace: cloudsentinel
+spec:
+  selector:
+    app: opa
+  ports:
+    - port: 8181
+      targetPort: 8181
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cloudsentinel-ingress
+  namespace: cloudsentinel
+spec:
+  rules:
+    - host: cloudsentinel.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: cloudsentinel-backend
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cloudsentinel-frontend
+                port:
+                  number: 3000

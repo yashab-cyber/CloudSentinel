@@ -1,0 +1,17 @@
+groups:
+  - name: cloudsentinel-platform-alerts
+    rules:
+      - alert: CloudSentinelAPIDown
+        expr: up{job="cloudsentinel-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CloudSentinel API target is unreachable"
+      - alert: HighHTTP5xxRate
+        expr: rate(cloudsentinel_http_requests_total{status=~"5.."}[5m]) > 0.5
+        for: 3m
+        labels:
+          severity: high
+        annotations:
+          summary: "Elevated HTTP 5xx error rate on CloudSentinel API"

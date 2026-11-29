@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a defect in the CloudSentinel API, cloud adapters, detection engine, workers, or dashboard.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Backend API (FastAPI)
+        - Multi-Cloud Adapter (AWS / Azure / GCP)
+        - Detection / OPA Rego Engine
+        - Threat Monitoring / Correlation
+        - AI Investigation Engine
+        - Remediation / Compliance
+        - Celery Workers / Beat
+        - Frontend Dashboard (Next.js)
+        - Infrastructure / Docker / Kubernetes / Helm
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: Clear description of what happened and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands, API payloads, or UI navigation steps (omit any real credentials or sensitive tokens).
+  - type: textarea
+    id: environment
+    attributes:
+      label: Deployment Environment
+      placeholder: "Docker Compose / Kubernetes / Local Python 3.12 + PostgreSQL 16"

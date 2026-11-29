@@ -1,0 +1,8 @@
+# Default code owners for CloudSentinel
+* @yashab-cyber
+/backend/app/core/ @yashab-cyber
+/backend/app/engines/remediation/ @yashab-cyber
+/backend/app/engines/ai/ @yashab-cyber
+/policies/ @yashab-cyber
+/infra/ @yashab-cyber
+/.github/ @yashab-cyber

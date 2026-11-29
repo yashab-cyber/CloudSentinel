@@ -1,0 +1,62 @@
+{
+  "title": "CloudSentinel Platform Telemetry",
+  "uid": "cloudsentinel-overview",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total HTTP Requests",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(cloudsentinel_http_requests_total)" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Cloud Scans Completed",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "sum(cloudsentinel_scans_total)" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Findings Detected",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "targets": [{ "expr": "sum(cloudsentinel_findings_detected_total)" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Incidents Correlated",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "sum(cloudsentinel_incidents_created_total)" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Remediations Executed",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 6 },
+      "targets": [{ "expr": "sum(cloudsentinel_remediations_total)" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP Request Rate by Status",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 6 },
+      "targets": [{ "expr": "sum by (status) (rate(cloudsentinel_http_requests_total[5m]))" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Average API Request Duration (s)",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 6 },
+      "targets": [
+        {
+          "expr": "rate(cloudsentinel_http_request_duration_seconds_sum[5m]) / clamp_min(rate(cloudsentinel_http_request_duration_seconds_count[5m]), 0.001)"
+        }
+      ]
+    }
+  ]
+}

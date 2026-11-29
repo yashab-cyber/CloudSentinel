@@ -1,0 +1,48 @@
+name: Detection Rule or Policy Proposal
+description: Suggest a new built-in misconfiguration detection rule or OPA/Rego policy.
+title: "[Rule]: "
+labels: ["security-rule", "enhancement"]
+body:
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Cloud Provider
+      options:
+        - aws
+        - azure
+        - gcp
+        - multi
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Risk Category
+      options:
+        - storage
+        - iam
+        - network
+        - compute
+        - database
+        - logging
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Suggested Severity
+      options:
+        - critical
+        - high
+        - medium
+        - low
+        - informational
+    validations:
+      required: true
+  - type: textarea
+    id: logic
+    attributes:
+      label: Detection Logic & Compliance Mapping
+      description: Describe the target resource type, insecure configuration condition, remediation steps, and mapped standards (CIS, NIST, ISO 27001, SOC 2, PCI DSS, GDPR).
+    validations:
+      required: true

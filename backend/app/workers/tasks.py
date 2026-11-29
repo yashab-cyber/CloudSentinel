@@ -1,0 +1,222 @@
+"""Distributed Celery background tasks with exponential backoff, idempotency, and DLQ safety."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import delete, select
+
+from app.adapters.notifications.dispatcher import NotificationDispatcher
+from app.db.base import utcnow
+from app.db.models import (
+    AuditLog,
+    CloudAccount,
+    CloudEvent,
+    NotificationDelivery,
+    OrganizationSettings,
+    ResourceSnapshot,
+    ScheduledScan,
+    ThreatFeed,
+)
+from app.db.session import get_async_session_factory
+from app.engines.reporting.engine import ReportingEngine
+from app.engines.threat_intel.engine import ThreatIntelEngine
+from app.services.scan_orchestrator import ScanOrchestrator
+from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
+
+
+def _run_async(coro: Any) -> Any:
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            new_loop = asyncio.new_event_loop()
+            try:
+                return new_loop.run_until_complete(coro)
+            finally:
+                new_loop.close()
+        return loop.run_until_complete(coro)
+    except RuntimeError:
+        return asyncio.run(coro)
+
+
+async def _scan_account_async(account_id: str) -> dict[str, Any]:
+    factory = get_async_session_factory()
+    async with factory() as db:
+        account = (
+            await db.execute(
+                select(CloudAccount).where(CloudAccount.id == uuid.UUID(account_id))
+            )
+        ).scalar_one_or_none()
+        if account is None:
+            return {"status": "not_found", "account_id": account_id}
+        try:
+            res = await ScanOrchestrator().scan_cloud_account(db, account)
+            await db.commit()
+            return {
+                "status": res.status,
+                "discovered_assets": res.discovered_assets,
+                "open_findings": res.open_findings,
+                "incidents_correlated": res.incidents_correlated,
+                "posture_score": res.posture_score,
+            }
+        except Exception as exc:
+            account.status = "error"
+            account.health_message = str(exc)
+            await db.commit()
+            raise
+
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    autoretry_for=(RuntimeError, ConnectionError, TimeoutError),
+    retry_backoff=True,
+    retry_backoff_max=300,
+    retry_jitter=True,
+)
+def run_cloud_account_scan(self, account_id: str) -> dict[str, Any]:
+    """Scan one cloud account independently so errors never block sibling accounts."""
+    try:
+        return _run_async(_scan_account_async(account_id))
+    except Exception as exc:
+        if self.request.retries >= self.max_retries:
+            celery_app.send_task(
+                "app.workers.tasks.record_dead_letter",
+                args=["run_cloud_account_scan", {"account_id": account_id}, str(exc)],
+                queue="dlq",
+            )
+        raise
+
+
+@celery_app.task
+def record_dead_letter(task_name: str, payload: dict[str, Any], error: str) -> dict[str, Any]:
+    logger.error("Dead-letter task=%s payload=%s error=%s", task_name, payload, error)
+    return {"task": task_name, "error": error, "recorded_at": utcnow().isoformat()}
+
+
+async def _sync_feed_async(feed_id: str) -> int:
+    factory = get_async_session_factory()
+    async with factory() as db:
+        feed = (
+            await db.execute(select(ThreatFeed).where(ThreatFeed.id == uuid.UUID(feed_id)))
+        ).scalar_one_or_none()
+        if feed is None:
+            return 0
+        count = await ThreatIntelEngine().sync_feed(db, feed)
+        await db.commit()
+        return count
+
+
+@celery_app.task(bind=True, max_retries=3, retry_backoff=True)
+def sync_threat_feed_task(self, feed_id: str) -> int:
+    return _run_async(_sync_feed_async(feed_id))
+
+
+async def _retry_notifications_async() -> int:
+    factory = get_async_session_factory()
+    async with factory() as db:
+        now = utcnow()
+        failed = (
+            await db.execute(
+                select(NotificationDelivery).where(
+                    NotificationDelivery.status == "failed",
+                    NotificationDelivery.attempts < 5,
+                    NotificationDelivery.next_retry_at <= now,
+                )
+            )
+        ).scalars().all()
+        dispatcher = NotificationDispatcher()
+        for item in failed:
+            await dispatcher.retry_delivery(db, item)
+        await db.commit()
+        return len(failed)
+
+
+@celery_app.task
+def retry_pending_notifications() -> int:
+    return _run_async(_retry_notifications_async())
+
+
+async def _dispatch_scheduled_async() -> int:
+    factory = get_async_session_factory()
+    async with factory() as db:
+        now = utcnow()
+        due = (
+            await db.execute(
+                select(ScheduledScan).where(
+                    ScheduledScan.enabled.is_(True),
+                    (ScheduledScan.next_run_at.is_(None) | (ScheduledScan.next_run_at <= now)),
+                )
+            )
+        ).scalars().all()
+
+        dispatched = 0
+        for job in due:
+            if job.job_type == "full_scan" and job.cloud_account_id:
+                run_cloud_account_scan.delay(str(job.cloud_account_id))
+            elif job.job_type == "scheduled_report":
+                await ReportingEngine().generate_report(
+                    db,
+                    organization_id=job.organization_id,
+                    created_by_id=None,
+                    report_type=job.config_json.get("report_type", "posture"),
+                    title=f"Scheduled: {job.name}",
+                    fmt=job.config_json.get("format", "pdf"),
+                )
+            job.last_run_at = now
+            job.next_run_at = now + timedelta(hours=1)
+            dispatched += 1
+        await db.commit()
+        return dispatched
+
+
+@celery_app.task
+def dispatch_due_scheduled_jobs() -> int:
+    return _run_async(_dispatch_scheduled_async())
+
+
+async def _enforce_retention_async() -> dict[str, int]:
+    factory = get_async_session_factory()
+    deleted_counts = {"events": 0, "snapshots": 0, "audit_logs": 0}
+    async with factory() as db:
+        orgs = (await db.execute(select(OrganizationSettings))).scalars().all()
+        now = utcnow()
+        for cfg in orgs:
+            ev_cutoff = now - timedelta(days=cfg.retention_events_days)
+            snap_cutoff = now - timedelta(days=cfg.retention_snapshots_days)
+            audit_cutoff = now - timedelta(days=cfg.retention_audit_days)
+
+            r1 = await db.execute(
+                delete(CloudEvent).where(
+                    CloudEvent.organization_id == cfg.organization_id,
+                    CloudEvent.event_time < ev_cutoff,
+                )
+            )
+            r2 = await db.execute(
+                delete(ResourceSnapshot).where(
+                    ResourceSnapshot.organization_id == cfg.organization_id,
+                    ResourceSnapshot.captured_at < snap_cutoff,
+                )
+            )
+            r3 = await db.execute(
+                delete(AuditLog).where(
+                    AuditLog.organization_id == cfg.organization_id,
+                    AuditLog.created_at < audit_cutoff,
+                )
+            )
+            deleted_counts["events"] += r1.rowcount or 0
+            deleted_counts["snapshots"] += r2.rowcount or 0
+            deleted_counts["audit_logs"] += r3.rowcount or 0
+        await db.commit()
+    return deleted_counts
+
+
+@celery_app.task
+def enforce_retention_policies() -> dict[str, int]:
+    return _run_async(_enforce_retention_async())

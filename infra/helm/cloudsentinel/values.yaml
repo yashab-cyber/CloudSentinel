@@ -1,0 +1,27 @@
+replicaCount:
+  backend: 2
+  worker: 2
+  frontend: 2
+
+image:
+  backend: cloudsentinel/backend:1.0.0
+  frontend: cloudsentinel/frontend:1.0.0
+  opa: openpolicyagent/opa:latest
+  pullPolicy: IfNotPresent
+
+service:
+  backendPort: 8000
+  frontendPort: 3000
+
+ingress:
+  enabled: true
+  host: cloudsentinel.example.com
+
+resources:
+  backend:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi

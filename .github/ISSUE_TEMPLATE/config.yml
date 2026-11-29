@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/yashab-cyber/CloudSentinel/security/advisories/new
+    about: Please report security vulnerabilities privately via GitHub Security Advisories instead of public issues.
+  - name: Documentation & Architecture Guides
+    url: https://github.com/yashab-cyber/CloudSentinel/tree/main/docs
+    about: Review installation, IAM permissions, API reference, and troubleshooting documentation.
