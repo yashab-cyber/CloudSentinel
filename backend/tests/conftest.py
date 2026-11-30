@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -23,28 +25,68 @@ os.environ.setdefault(
 )
 
 from app.core.config import get_settings  # noqa: E402
+from app.db import session as db_session_module  # noqa: E402
 from app.db.base import Base  # noqa: E402
-from app.db.session import dispose_engines, get_db_session  # noqa: E402
+from app.db.session import attach_sqlite_pragmas, dispose_engines, get_db_session  # noqa: E402
 from app.main import app  # noqa: E402
 
+_POSTGRES_AVAILABLE: bool | None = None
 
-def _test_db_url() -> str:
-    return os.environ.get(
-        "TEST_DATABASE_URL",
-        get_settings().database_url,
-    )
+
+async def _is_postgres_available(url: str) -> bool:
+    global _POSTGRES_AVAILABLE
+    if not url.startswith("postgresql"):
+        return False
+    if _POSTGRES_AVAILABLE is not None:
+        return _POSTGRES_AVAILABLE
+    probe = create_async_engine(url, echo=False)
+    try:
+        async with asyncio.timeout(2.0):
+            async with probe.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+        _POSTGRES_AVAILABLE = True
+    except Exception:
+        _POSTGRES_AVAILABLE = False
+    finally:
+        await probe.dispose()
+    return _POSTGRES_AVAILABLE
 
 
 @pytest_asyncio.fixture
-async def db_session() -> AsyncIterator[AsyncSession]:
-    """Provide an isolated database session per test (PostgreSQL or SQLite fallback)."""
-    url = _test_db_url()
-    engine = create_async_engine(url, echo=False)
+async def db_session(tmp_path: Path) -> AsyncIterator[AsyncSession]:
+    """Provide an isolated database session per test (PostgreSQL or automatic SQLite fallback)."""
+    cfg = get_settings()
+    explicit_url = os.environ.get("TEST_DATABASE_URL")
+    if explicit_url:
+        url = explicit_url
+    elif await _is_postgres_available(cfg.database_url):
+        url = cfg.database_url
+    elif cfg.db_fallback_to_sqlite:
+        url = f"sqlite+aiosqlite:///{tmp_path / 'cloudsentinel_test.db'}"
+    else:
+        url = cfg.database_url
+
     is_pg = url.startswith("postgresql")
+    kwargs: dict = {"echo": False}
+    if not is_pg:
+        kwargs["connect_args"] = {"timeout": 30}
+    engine = create_async_engine(url, **kwargs)
+    if not is_pg:
+        attach_sqlite_pragmas(engine)
+
+    from app.db import models  # noqa: F401 - register all ORM models
 
     async with engine.begin() as conn:
         if not is_pg:
             await conn.run_sync(Base.metadata.create_all)
+
+    db_session_module._active_database_url = url
+    db_session_module._active_sync_database_url = (
+        "sqlite:///" + url.removeprefix("sqlite+aiosqlite:///")
+        if url.startswith("sqlite+aiosqlite:///")
+        else cfg.database_sync_url
+    )
+    db_session_module._active_dialect = "postgresql" if is_pg else "sqlite"
 
     factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
     async with factory() as session:

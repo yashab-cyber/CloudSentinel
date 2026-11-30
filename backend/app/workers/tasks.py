@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 
@@ -22,27 +23,33 @@ from app.db.models import (
     ScheduledScan,
     ThreatFeed,
 )
-from app.db.session import get_async_session_factory, initialize_database
+from app.db.session import (
+    dispose_current_loop_engine,
+    get_async_session_factory,
+    initialize_database,
+)
 from app.engines.reporting.engine import ReportingEngine
 from app.engines.threat_intel.engine import ThreatIntelEngine
-from app.services.scan_orchestrator import ScanOrchestrator
+from app.services.scan_orchestrator import CloudScanValidationError, ScanOrchestrator
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 
+async def _run_and_cleanup(coro: Any) -> Any:
+    try:
+        return await coro
+    finally:
+        await dispose_current_loop_engine()
+
+
 def _run_async(coro: Any) -> Any:
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            new_loop = asyncio.new_event_loop()
-            try:
-                return new_loop.run_until_complete(coro)
-            finally:
-                new_loop.close()
-        return loop.run_until_complete(coro)
+        asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(coro)
+        return asyncio.run(_run_and_cleanup(coro))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(_run_and_cleanup(coro))).result()
 
 
 async def _scan_account_async(account_id: str) -> dict[str, Any]:
@@ -66,6 +73,9 @@ async def _scan_account_async(account_id: str) -> dict[str, Any]:
                 "incidents_correlated": res.incidents_correlated,
                 "posture_score": res.posture_score,
             }
+        except CloudScanValidationError:
+            await db.commit()
+            raise
         except Exception as exc:
             account.status = "error"
             account.health_message = str(exc)
@@ -85,6 +95,8 @@ def run_cloud_account_scan(self, account_id: str) -> dict[str, Any]:
     """Scan one cloud account independently so errors never block sibling accounts."""
     try:
         return _run_async(_scan_account_async(account_id))
+    except CloudScanValidationError:
+        raise
     except Exception as exc:
         if self.request.retries >= self.max_retries:
             celery_app.send_task(

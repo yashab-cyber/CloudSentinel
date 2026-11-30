@@ -104,6 +104,7 @@ export default function SettingsPage() {
   const startMfa = useMutation({
     mutationFn: () => apiRequest<{ secret: string; provisioning_uri: string; recovery_codes: string[] }>("/auth/mfa/setup", { method: "POST" }),
     onSuccess: (res) => setMfaSetup(res),
+    onError: (e) => setMsg(e instanceof Error ? e.message : "Failed to initialize MFA setup"),
   });
 
   const confirmMfa = useMutation({
@@ -111,6 +112,9 @@ export default function SettingsPage() {
     onSuccess: () => {
       setMsg("TOTP Multi-Factor Authentication enabled.");
       setMfaSetup(null);
+      setMfaVerifyCode("");
+      qc.invalidateQueries({ queryKey: ["org-members"] });
+      qc.invalidateQueries({ queryKey: ["org-sessions"] });
     },
     onError: (e) => setMsg(e instanceof Error ? e.message : "Invalid TOTP code"),
   });

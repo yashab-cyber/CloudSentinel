@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,6 +30,11 @@ function FindingsContent() {
   const [tab, setTab] = useState<"findings" | "rules">("findings");
   const [severity, setSeverity] = useState(sp.get("severity") || "");
   const [statusFilter, setStatusFilter] = useState("open");
+
+  const sevParam = sp.get("severity") || "";
+  useEffect(() => {
+    setSeverity(sevParam);
+  }, [sevParam]);
   const [provider, setProvider] = useState("");
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");

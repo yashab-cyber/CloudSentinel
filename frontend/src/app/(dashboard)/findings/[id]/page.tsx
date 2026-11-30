@@ -13,7 +13,7 @@ export default function FindingDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const qc = useQueryClient();
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ tone: "info" | "error"; text: string } | null>(null);
 
   const { data: finding, isLoading } = useQuery({
     queryKey: ["finding-detail", id],
@@ -32,9 +32,10 @@ export default function FindingDetailPage() {
         body: JSON.stringify({ status, suppression_reason: status === "false_positive" ? "Verified analyst false positive" : undefined }),
       }),
     onSuccess: () => {
-      setMsg("Finding status updated.");
+      setMsg({ tone: "info", text: "Finding status updated." });
       qc.invalidateQueries({ queryKey: ["finding-detail", id] });
     },
+    onError: (e) => setMsg({ tone: "error", text: e instanceof Error ? e.message : "Failed to update finding" }),
   });
 
   const proposeRemediation = useMutation({
@@ -54,7 +55,7 @@ export default function FindingDetailPage() {
       });
     },
     onSuccess: () => router.push("/remediation"),
-    onError: (e) => setMsg(e instanceof Error ? e.message : "Unable to propose remediation"),
+    onError: (e) => setMsg({ tone: "error", text: e instanceof Error ? e.message : "Unable to propose remediation" }),
   });
 
   if (isLoading || !finding) return <div className="text-sm text-slate-400">Loading finding...</div>;
@@ -81,7 +82,7 @@ export default function FindingDetailPage() {
         }
       />
 
-      {msg && <AlertBox tone="info">{msg}</AlertBox>}
+      {msg && <AlertBox tone={msg.tone}>{msg.text}</AlertBox>}
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
         <Card><div className="text-xs text-slate-400">Severity</div><div className="mt-1"><SeverityBadge severity={finding.severity} /></div></Card>

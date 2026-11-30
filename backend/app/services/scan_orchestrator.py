@@ -28,6 +28,10 @@ from app.engines.scoring.engine import calculate_posture_score
 from app.engines.threat.engine import ThreatMonitoringEngine
 
 
+class CloudScanValidationError(ValueError):
+    """Permanent credential or permission validation error that should not autoretry."""
+
+
 @dataclass(slots=True)
 class AccountScanResult:
     cloud_account_id: uuid.UUID
@@ -83,7 +87,7 @@ class ScanOrchestrator:
         if not val.valid:
             account.status = val.status
             await db.flush()
-            raise RuntimeError(f"Cloud connection validation failed: {val.message}")
+            raise CloudScanValidationError(f"Cloud connection validation failed: {val.message}")
 
         account.status = "connected"
 

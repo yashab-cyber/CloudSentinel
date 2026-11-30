@@ -96,7 +96,19 @@ export async function apiRequest<T>(
     try {
       const errBody = await resp.json();
       if (errBody?.detail) {
-        detail = typeof errBody.detail === "string" ? errBody.detail : JSON.stringify(errBody.detail);
+        if (typeof errBody.detail === "string") {
+          detail = errBody.detail;
+        } else if (Array.isArray(errBody.detail)) {
+          detail = errBody.detail
+            .map((item: { msg?: string; loc?: Array<string | number> }) =>
+              item?.msg
+                ? `${item.loc?.slice(1).join(".") ? `${item.loc.slice(1).join(".")}: ` : ""}${item.msg}`
+                : JSON.stringify(item)
+            )
+            .join("; ");
+        } else {
+          detail = JSON.stringify(errBody.detail);
+        }
       }
     } catch {
       // keep default detail

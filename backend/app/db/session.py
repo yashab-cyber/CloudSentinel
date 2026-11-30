@@ -7,6 +7,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.asyncio import (
@@ -30,14 +31,19 @@ _sync_session_factory: sessionmaker[Session] | None = None
 _active_database_url: str | None = None
 _active_sync_database_url: str | None = None
 _active_dialect: str = "postgresql"
-_db_init_lock: asyncio.Lock | None = None
+_db_init_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+_async_engines: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, tuple[AsyncEngine, async_sessionmaker[AsyncSession]]
+] = WeakKeyDictionary()
 
 
 def _get_init_lock() -> asyncio.Lock:
-    global _db_init_lock
-    if _db_init_lock is None:
-        _db_init_lock = asyncio.Lock()
-    return _db_init_lock
+    loop = asyncio.get_running_loop()
+    lock = _db_init_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _db_init_locks[loop] = lock
+    return lock
 
 
 def _derive_sync_url(async_url: str, fallback_sync_url: str) -> str:
@@ -151,13 +157,15 @@ async def initialize_database(force: bool = False) -> str:
             async with asyncio.timeout(4.0):
                 async with probe_engine.connect() as conn:
                     await conn.execute(text("SELECT 1"))
-            _async_engine = probe_engine
-            _async_session_factory = async_sessionmaker(
-                bind=_async_engine,
+            factory = async_sessionmaker(
+                bind=probe_engine,
                 class_=AsyncSession,
                 expire_on_commit=False,
                 autoflush=False,
             )
+            _async_engine = probe_engine
+            _async_session_factory = factory
+            _async_engines[asyncio.get_running_loop()] = (probe_engine, factory)
             _active_database_url = target_url
             _active_sync_database_url = target_sync_url
             _active_dialect = "postgresql"
@@ -186,24 +194,57 @@ async def initialize_database(force: bool = False) -> str:
             return _active_dialect
 
 
-def get_async_engine() -> AsyncEngine:
-    global _async_engine
-    if _async_engine is None:
+def _get_or_create_loop_engine() -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
+    global _async_engine, _async_session_factory
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        if _async_engine is None or _async_session_factory is None:
+            cfg = get_settings()
+            _async_engine = _build_async_engine(get_active_database_url(), cfg)
+            _async_session_factory = async_sessionmaker(
+                bind=_async_engine,
+                class_=AsyncSession,
+                expire_on_commit=False,
+                autoflush=False,
+            )
+        return _async_engine, _async_session_factory
+
+    entry = _async_engines.get(loop)
+    if entry is None:
         cfg = get_settings()
-        _async_engine = _build_async_engine(get_active_database_url(), cfg)
-    return _async_engine
-
-
-def get_async_session_factory() -> async_sessionmaker[AsyncSession]:
-    global _async_session_factory
-    if _async_session_factory is None:
-        _async_session_factory = async_sessionmaker(
-            bind=get_async_engine(),
+        eng = _build_async_engine(get_active_database_url(), cfg)
+        factory = async_sessionmaker(
+            bind=eng,
             class_=AsyncSession,
             expire_on_commit=False,
             autoflush=False,
         )
-    return _async_session_factory
+        entry = (eng, factory)
+        _async_engines[loop] = entry
+        if _async_engine is None:
+            _async_engine = eng
+            _async_session_factory = factory
+    return entry
+
+
+def get_async_engine() -> AsyncEngine:
+    return _get_or_create_loop_engine()[0]
+
+
+def get_async_session_factory() -> async_sessionmaker[AsyncSession]:
+    return _get_or_create_loop_engine()[1]
+
+
+async def dispose_current_loop_engine() -> None:
+    """Dispose only the AsyncEngine bound to the current running event loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    entry = _async_engines.pop(loop, None)
+    if entry is not None:
+        await entry[0].dispose()
 
 
 def get_sync_engine():
@@ -259,9 +300,22 @@ async def tenant_scoped_session(organization_id: str) -> AsyncIterator[AsyncSess
 async def dispose_engines() -> None:
     """Gracefully close DB connection pools and reset resolved backend state."""
     global _async_engine, _async_session_factory, _sync_engine, _sync_session_factory
-    global _active_database_url, _active_sync_database_url
+    global _active_database_url, _active_sync_database_url, _active_dialect
+    entries = list(_async_engines.values())
+    _async_engines.clear()
+    seen: set[int] = set()
+    for eng, _ in entries:
+        seen.add(id(eng))
+        try:
+            await eng.dispose()
+        except Exception:
+            pass
     if _async_engine is not None:
-        await _async_engine.dispose()
+        if id(_async_engine) not in seen:
+            try:
+                await _async_engine.dispose()
+            except Exception:
+                pass
         _async_engine = None
         _async_session_factory = None
     if _sync_engine is not None:
@@ -270,3 +324,4 @@ async def dispose_engines() -> None:
         _sync_session_factory = None
     _active_database_url = None
     _active_sync_database_url = None
+    _active_dialect = "postgresql"

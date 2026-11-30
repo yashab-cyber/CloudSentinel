@@ -1,14 +1,21 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import { AlertBox, Button, Card, Input } from "@/components/ui/primitives";
 
-export default function VerifyEmailPage() {
-  const [token, setToken] = useState("");
+function VerifyEmailContent() {
+  const sp = useSearchParams();
+  const tokenParam = sp.get("token") || "";
+  const [token, setToken] = useState(tokenParam);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tokenParam) setToken(tokenParam);
+  }, [tokenParam]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,5 +48,19 @@ export default function VerifyEmailPage() {
         </div>
       </Card>
     </div>
+  );
+}
+
+export default function VerifyEmailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-soc-bg text-slate-400">
+          Loading email verification...
+        </div>
+      }
+    >
+      <VerifyEmailContent />
+    </Suspense>
   );
 }

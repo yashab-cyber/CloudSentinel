@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -17,6 +17,22 @@ function AssetsContent() {
   const [resourceType, setResourceType] = useState("");
   const [onlyPublic, setOnlyPublic] = useState(searchParams.get("is_public") === "true");
   const [search, setSearch] = useState("");
+
+  const paramProvider = searchParams.get("provider") || "";
+  const paramRegion = searchParams.get("region") || "";
+  const paramPublic = searchParams.get("is_public") === "true";
+
+  useEffect(() => {
+    setProvider(paramProvider);
+  }, [paramProvider]);
+
+  useEffect(() => {
+    setRegion(paramRegion);
+  }, [paramRegion]);
+
+  useEffect(() => {
+    setOnlyPublic(paramPublic);
+  }, [paramPublic]);
 
   const qs = new URLSearchParams();
   if (provider) qs.set("provider", provider);

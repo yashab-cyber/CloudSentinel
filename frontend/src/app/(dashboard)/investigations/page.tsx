@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -45,6 +45,27 @@ function InvestigationsContent() {
   const [searchIp, setSearchIp] = useState("");
   const [latest, setLatest] = useState<InvestigationResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  const qParam = sp.get("q") || "";
+  const incParam = sp.get("incident_id") || "";
+  const findParam = sp.get("finding_id") || "";
+  const resParam = sp.get("resource_id") || "";
+
+  useEffect(() => {
+    setSearchTerm(qParam);
+  }, [qParam]);
+
+  useEffect(() => {
+    if (incParam) setIncidentId(incParam);
+  }, [incParam]);
+
+  useEffect(() => {
+    if (findParam) setFindingId(findParam);
+  }, [findParam]);
+
+  useEffect(() => {
+    if (resParam) setResourceId(resParam);
+  }, [resParam]);
 
   const { data: history = [] } = useQuery({
     queryKey: ["investigations-history"],

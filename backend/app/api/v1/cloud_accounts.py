@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+import socket
 import uuid
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +28,17 @@ from app.services.audit_service import record_audit_event
 from app.services.scan_orchestrator import ScanOrchestrator
 
 router = APIRouter(prefix="/cloud-accounts", tags=["Cloud Accounts"])
+logger = logging.getLogger(__name__)
+
+
+async def _run_local_background_scan(account_id: str) -> None:
+    """Execute fallback background scan and log failures without crashing ASGI background worker."""
+    from app.workers.tasks import _scan_account_async
+
+    try:
+        await _scan_account_async(account_id)
+    except Exception as exc:
+        logger.warning("Local background scan failed for account %s: %s", account_id, exc)
 
 
 @router.get("", response_model=list[CloudAccountResponse])
@@ -183,9 +197,26 @@ async def validate_cloud_account(
     }
 
 
+def _is_broker_reachable(broker_url: str) -> bool:
+    """Quickly verify whether the configured Celery broker accepts TCP connections."""
+    if broker_url.startswith("memory://"):
+        return True
+    parsed = urlparse(broker_url)
+    host = parsed.hostname
+    if not host:
+        return False
+    port = parsed.port or 6379
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
 @router.post("/{account_id}/scan")
 async def trigger_cloud_account_scan(
     account_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     async_mode: bool = Query(default=False, description="Dispatch scan asynchronously to Celery worker queue"),
     ctx: AuthContext = Depends(require_permission("cloud:scan")),
     db: AsyncSession = Depends(get_db_session),
@@ -204,7 +235,9 @@ async def trigger_cloud_account_scan(
     if async_mode:
         from app.workers.tasks import run_cloud_account_scan
 
-        task = run_cloud_account_scan.delay(str(acct.id))
+        cfg = get_settings()
+        use_celery = cfg.celery_task_always_eager or _is_broker_reachable(cfg.celery_broker_url)
+        task_id = str(uuid.uuid4()) if use_celery else f"local-bg-{uuid.uuid4().hex[:12]}"
         await record_audit_event(
             db,
             organization_id=ctx.organization_id,
@@ -213,12 +246,18 @@ async def trigger_cloud_account_scan(
             action="cloud_account.scan_queued",
             resource_type="cloud_account",
             resource_id=str(acct.id),
-            details={"task_id": str(task.id)},
+            details={"task_id": task_id},
         )
+        # Release any SQLite/PG write lock before dispatching background or eager-thread work.
+        await db.commit()
+        if use_celery:
+            run_cloud_account_scan.apply_async(args=[str(acct.id)], task_id=task_id)
+        else:
+            background_tasks.add_task(_run_local_background_scan, str(acct.id))
         return {
             "cloud_account_id": str(acct.id),
             "status": "queued",
-            "task_id": str(task.id),
+            "task_id": task_id,
         }
 
     try:
