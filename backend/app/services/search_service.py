@@ -6,14 +6,14 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import desc, or_, select, text
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import CloudEvent, CloudResource, Finding, Incident
 
 
 class UnifiedSearchService:
-    """Queries resources, findings, incidents, and events using PostgreSQL FTS or ILIKE fallback."""
+    """Queries resources, findings, incidents, and events across SQLite tables."""
 
     async def search(
         self,
@@ -31,7 +31,6 @@ class UnifiedSearchService:
         end_time: datetime | None = None,
         limit: int = 25,
     ) -> dict[str, Any]:
-        is_pg = bool(db.bind and db.bind.dialect.name == "postgresql")
         q_clean = (query or "").strip()
 
         # 1. Resources
@@ -44,22 +43,13 @@ class UnifiedSearchService:
         if region:
             res_stmt = res_stmt.where(CloudResource.region == region)
         if q_clean:
-            if is_pg:
-                res_stmt = res_stmt.where(
-                    or_(
-                        text("search_vector @@ plainto_tsquery('english', :q)").bindparams(q=q_clean),
-                        CloudResource.external_id.ilike(f"%{q_clean}%"),
-                        CloudResource.name.ilike(f"%{q_clean}%"),
-                    )
+            res_stmt = res_stmt.where(
+                or_(
+                    CloudResource.external_id.ilike(f"%{q_clean}%"),
+                    CloudResource.name.ilike(f"%{q_clean}%"),
+                    CloudResource.resource_type.ilike(f"%{q_clean}%"),
                 )
-            else:
-                res_stmt = res_stmt.where(
-                    or_(
-                        CloudResource.external_id.ilike(f"%{q_clean}%"),
-                        CloudResource.name.ilike(f"%{q_clean}%"),
-                        CloudResource.resource_type.ilike(f"%{q_clean}%"),
-                    )
-                )
+            )
         resources = (
             await db.execute(res_stmt.order_by(desc(CloudResource.risk_score)).limit(limit))
         ).scalars().all()
@@ -73,22 +63,13 @@ class UnifiedSearchService:
         if severity:
             f_stmt = f_stmt.where(Finding.severity == severity)
         if q_clean:
-            if is_pg:
-                f_stmt = f_stmt.where(
-                    or_(
-                        text("search_vector @@ plainto_tsquery('english', :q)").bindparams(q=q_clean),
-                        Finding.rule_code.ilike(f"%{q_clean}%"),
-                        Finding.title.ilike(f"%{q_clean}%"),
-                    )
+            f_stmt = f_stmt.where(
+                or_(
+                    Finding.rule_code.ilike(f"%{q_clean}%"),
+                    Finding.title.ilike(f"%{q_clean}%"),
+                    Finding.description.ilike(f"%{q_clean}%"),
                 )
-            else:
-                f_stmt = f_stmt.where(
-                    or_(
-                        Finding.rule_code.ilike(f"%{q_clean}%"),
-                        Finding.title.ilike(f"%{q_clean}%"),
-                        Finding.description.ilike(f"%{q_clean}%"),
-                    )
-                )
+            )
         findings = (
             await db.execute(f_stmt.order_by(desc(Finding.risk_score)).limit(limit))
         ).scalars().all()
@@ -98,20 +79,12 @@ class UnifiedSearchService:
         if severity:
             inc_stmt = inc_stmt.where(Incident.severity == severity)
         if q_clean:
-            if is_pg:
-                inc_stmt = inc_stmt.where(
-                    or_(
-                        text("search_vector @@ plainto_tsquery('english', :q)").bindparams(q=q_clean),
-                        Incident.title.ilike(f"%{q_clean}%"),
-                    )
+            inc_stmt = inc_stmt.where(
+                or_(
+                    Incident.title.ilike(f"%{q_clean}%"),
+                    Incident.description.ilike(f"%{q_clean}%"),
                 )
-            else:
-                inc_stmt = inc_stmt.where(
-                    or_(
-                        Incident.title.ilike(f"%{q_clean}%"),
-                        Incident.description.ilike(f"%{q_clean}%"),
-                    )
-                )
+            )
         incidents = (
             await db.execute(inc_stmt.order_by(desc(Incident.last_observed_at)).limit(limit))
         ).scalars().all()
@@ -133,24 +106,14 @@ class UnifiedSearchService:
         if end_time:
             ev_stmt = ev_stmt.where(CloudEvent.event_time <= end_time)
         if q_clean:
-            if is_pg:
-                ev_stmt = ev_stmt.where(
-                    or_(
-                        text("search_vector @@ plainto_tsquery('english', :q)").bindparams(q=q_clean),
-                        CloudEvent.source_ip.ilike(f"%{q_clean}%"),
-                        CloudEvent.actor_id.ilike(f"%{q_clean}%"),
-                        CloudEvent.action.ilike(f"%{q_clean}%"),
-                    )
+            ev_stmt = ev_stmt.where(
+                or_(
+                    CloudEvent.action.ilike(f"%{q_clean}%"),
+                    CloudEvent.actor_id.ilike(f"%{q_clean}%"),
+                    CloudEvent.source_ip.ilike(f"%{q_clean}%"),
+                    CloudEvent.resource_external_id.ilike(f"%{q_clean}%"),
                 )
-            else:
-                ev_stmt = ev_stmt.where(
-                    or_(
-                        CloudEvent.action.ilike(f"%{q_clean}%"),
-                        CloudEvent.actor_id.ilike(f"%{q_clean}%"),
-                        CloudEvent.source_ip.ilike(f"%{q_clean}%"),
-                        CloudEvent.resource_external_id.ilike(f"%{q_clean}%"),
-                    )
-                )
+            )
         events = (
             await db.execute(ev_stmt.order_by(desc(CloudEvent.event_time)).limit(limit))
         ).scalars().all()

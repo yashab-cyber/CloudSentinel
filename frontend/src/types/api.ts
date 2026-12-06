@@ -69,7 +69,7 @@ export interface CloudAccount {
   id: string;
   organization_id: string;
   name: string;
-  provider: "aws" | "azure" | "gcp";
+  provider: "aws" | "azure" | "gcp" | "demo";
   account_identifier: string;
   auth_mode: string;
   access_mode: "read_only" | "read_write";

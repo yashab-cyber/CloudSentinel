@@ -15,7 +15,7 @@ export const registerSchema = z.object({
 
 export const cloudAccountSchema = z.object({
   name: z.string().min(2, "Account display name required"),
-  provider: z.enum(["aws", "azure", "gcp"]),
+  provider: z.enum(["aws", "azure", "gcp", "demo"]),
   account_identifier: z.string().min(2, "Account / Subscription / Project ID required"),
   auth_mode: z.string().min(2),
   access_mode: z.enum(["read_only", "read_write"]).default("read_only"),

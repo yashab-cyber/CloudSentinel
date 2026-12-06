@@ -33,7 +33,7 @@ export default function CloudAccountsPage() {
   const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [form, setForm] = useState({
     name: "",
-    provider: "aws" as "aws" | "azure" | "gcp",
+    provider: "aws" as "aws" | "azure" | "gcp" | "demo",
     account_identifier: "",
     auth_mode: "iam_role",
     access_mode: "read_only" as "read_only" | "read_write",
@@ -68,6 +68,8 @@ export default function CloudAccountsPage() {
         if (parsed.auth_mode === "service_account" && parsed.service_account_json) {
           credentials.service_account_info = JSON.parse(parsed.service_account_json);
         }
+      } else if (parsed.provider === "demo") {
+        credentials.sandbox = true;
       }
 
       return apiRequest<CloudAccount>("/cloud-accounts", {
@@ -134,6 +136,28 @@ export default function CloudAccountsPage() {
     onError: (err) => setFeedback({ tone: "error", text: err instanceof Error ? err.message : "Scan failed" }),
   });
 
+  const demoMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{
+        account: CloudAccount;
+        scan: {
+          discovered_assets: number;
+          open_findings: number;
+          incidents_correlated: number;
+          posture_score: number;
+        };
+      }>("/cloud-accounts/demo-target", { method: "POST" }),
+    onSuccess: (res) => {
+      setFeedback({
+        tone: "success",
+        text: `Demo Target scanned: ${res.scan.discovered_assets} assets, ${res.scan.open_findings} findings, ${res.scan.incidents_correlated} incident(s), posture ${res.scan.posture_score}%.`,
+      });
+      qc.invalidateQueries({ queryKey: ["cloud-accounts"] });
+      qc.invalidateQueries({ queryKey: ["dashboard-overview"] });
+    },
+    onError: (err) => setFeedback({ tone: "error", text: err instanceof Error ? err.message : "Demo launch failed" }),
+  });
+
   const rotateMutation = useMutation({
     mutationFn: async (acct: CloudAccount) => {
       const credentials: Record<string, unknown> = { auth_mode: acct.auth_mode };
@@ -194,8 +218,15 @@ export default function CloudAccountsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Cloud Accounts"
-        subtitle="Connect AWS, Azure, and GCP environments using least-privilege read-only IAM roles, managed identities, or workload identity."
-        actions={<Button onClick={() => setShowAdd((v) => !v)}>{showAdd ? "Cancel" : "Connect Cloud Account"}</Button>}
+        subtitle="Connect AWS, Azure, GCP, or a built-in Demo Sandbox Target using least-privilege read-only permissions."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => demoMutation.mutate()} disabled={demoMutation.isPending}>
+              {demoMutation.isPending ? "Scanning Demo Target..." : "Launch Demo Target"}
+            </Button>
+            <Button onClick={() => setShowAdd((v) => !v)}>{showAdd ? "Cancel" : "Connect Cloud Account"}</Button>
+          </div>
+        }
       />
 
       {feedback && <AlertBox tone={feedback.tone}>{feedback.text}</AlertBox>}
@@ -213,17 +244,26 @@ export default function CloudAccountsPage() {
               <Select
                 value={form.provider}
                 onChange={(e) => {
-                  const p = e.target.value as "aws" | "azure" | "gcp";
+                  const p = e.target.value as "aws" | "azure" | "gcp" | "demo";
                   setForm({
                     ...form,
                     provider: p,
-                    auth_mode: p === "aws" ? "iam_role" : p === "azure" ? "service_principal" : "workload_identity",
+                    auth_mode:
+                      p === "aws"
+                        ? "iam_role"
+                        : p === "azure"
+                          ? "service_principal"
+                          : p === "gcp"
+                            ? "workload_identity"
+                            : "demo_sandbox",
+                    account_identifier: p === "demo" && !form.account_identifier ? "demo-sandbox-01" : form.account_identifier,
                   });
                 }}
               >
                 <option value="aws">Amazon Web Services (AWS)</option>
                 <option value="azure">Microsoft Azure</option>
                 <option value="gcp">Google Cloud Platform (GCP)</option>
+                <option value="demo">Demo Sandbox Target (Simulated Cloud)</option>
               </Select>
             </div>
             <div>
@@ -231,17 +271,31 @@ export default function CloudAccountsPage() {
               <Input
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Production AWS Core"
+                placeholder={form.provider === "demo" ? "College Project Demo Target" : "Production AWS Core"}
               />
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-300">
-                {form.provider === "aws" ? "AWS Account ID" : form.provider === "azure" ? "Subscription ID" : "GCP Project ID"}
+                {form.provider === "aws"
+                  ? "AWS Account ID"
+                  : form.provider === "azure"
+                    ? "Subscription ID"
+                    : form.provider === "gcp"
+                      ? "GCP Project ID"
+                      : "Demo Sandbox Identifier"}
               </label>
               <Input
                 value={form.account_identifier}
                 onChange={(e) => setForm({ ...form, account_identifier: e.target.value })}
-                placeholder={form.provider === "aws" ? "123456789012" : form.provider === "azure" ? "sub-uuid" : "prod-gcp-project"}
+                placeholder={
+                  form.provider === "aws"
+                    ? "123456789012"
+                    : form.provider === "azure"
+                      ? "sub-uuid"
+                      : form.provider === "gcp"
+                        ? "prod-gcp-project"
+                        : "demo-sandbox-01"
+                }
               />
             </div>
             <div>
@@ -260,6 +314,7 @@ export default function CloudAccountsPage() {
                     <option value="service_account">Service Account JSON</option>
                   </>
                 )}
+                {form.provider === "demo" && <option value="demo_sandbox">Demo Sandbox Target (Simulated)</option>}
               </Select>
             </div>
             <div>
@@ -367,8 +422,15 @@ export default function CloudAccountsPage() {
       ) : accounts.length === 0 ? (
         <EmptyState
           title="No cloud accounts connected"
-          description="Connect an AWS, Azure, or GCP account to begin real asset discovery, event collection, and CSPM scanning."
-          action={<Button onClick={() => setShowAdd(true)}>Connect Cloud Account</Button>}
+          description="Connect an AWS, Azure, or GCP account, or launch the built-in Demo Sandbox Target to explore assets, findings, threats, AI investigations, and remediations immediately."
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="secondary" onClick={() => demoMutation.mutate()} disabled={demoMutation.isPending}>
+                {demoMutation.isPending ? "Scanning Demo Target..." : "Launch Demo Target"}
+              </Button>
+              <Button onClick={() => setShowAdd(true)}>Connect Cloud Account</Button>
+            </div>
+          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-4">
@@ -426,7 +488,7 @@ export default function CloudAccountsPage() {
                   onClick={() => scanMutation.mutate({ id: acct.id, asyncMode: true })}
                   disabled={scanMutation.isPending}
                 >
-                  Queue Worker Scan
+                  Queue Background Scan
                 </Button>
                 <Button
                   size="sm"

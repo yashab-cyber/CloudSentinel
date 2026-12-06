@@ -19,7 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import JSON_TYPE, TSVECTOR_TYPE, Base, TimestampMixin, UTCDateTime, UUIDPrimaryKeyMixin, utcnow
+from app.db.base import JSON_TYPE, Base, TimestampMixin, UTCDateTime, UUIDPrimaryKeyMixin, utcnow
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +224,6 @@ class CloudResource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     first_discovered_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     last_observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    search_vector: Mapped[str | None] = mapped_column(TSVECTOR_TYPE, nullable=True)
 
 
 class ResourceRelationship(Base, UUIDPrimaryKeyMixin):
@@ -361,7 +360,6 @@ class Finding(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     first_detected_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     last_observed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
-    search_vector: Mapped[str | None] = mapped_column(TSVECTOR_TYPE, nullable=True)
 
     evidence_items: Mapped[list[FindingEvidence]] = relationship(
         back_populates="finding", cascade="all, delete-orphan"
@@ -429,7 +427,6 @@ class CloudEvent(Base, UUIDPrimaryKeyMixin):
     anomaly_reasons: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     threat_intel_matches: Mapped[list[dict[str, Any]]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     raw_metadata: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
-    search_vector: Mapped[str | None] = mapped_column(TSVECTOR_TYPE, nullable=True)
 
 
 class Incident(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -460,7 +457,6 @@ class Incident(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     false_positive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolution_history: Mapped[list[dict[str, Any]]] = mapped_column(JSON_TYPE, default=list, nullable=False)
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
-    search_vector: Mapped[str | None] = mapped_column(TSVECTOR_TYPE, nullable=True)
 
     timeline: Mapped[list[IncidentTimeline]] = relationship(
         back_populates="incident", cascade="all, delete-orphan", order_by="IncidentTimeline.event_time"

@@ -1,4 +1,4 @@
-"""Async and sync SQLAlchemy database engines with automatic SQLite fallback."""
+"""Production-grade async and sync SQLite database engines (WAL mode, FK, busy timeout)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -30,7 +30,7 @@ _sync_session_factory: sessionmaker[Session] | None = None
 
 _active_database_url: str | None = None
 _active_sync_database_url: str | None = None
-_active_dialect: str = "postgresql"
+_active_dialect: str = "sqlite"
 _db_init_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
 _async_engines: WeakKeyDictionary[
     asyncio.AbstractEventLoop, tuple[AsyncEngine, async_sessionmaker[AsyncSession]]
@@ -55,9 +55,7 @@ def _derive_sync_url(async_url: str, fallback_sync_url: str) -> str:
 
 
 def _ensure_sqlite_parent_dir(db_url: str) -> None:
-    if not db_url.startswith("sqlite"):
-        return
-    if ":memory:" in db_url:
+    if not db_url.startswith("sqlite") or ":memory:" in db_url:
         return
     raw_path = db_url.split(":///", 1)[-1].split("?", 1)[0]
     if raw_path:
@@ -65,7 +63,7 @@ def _ensure_sqlite_parent_dir(db_url: str) -> None:
 
 
 def attach_sqlite_pragmas(engine) -> None:
-    """Enable foreign keys, WAL mode, and busy timeout on SQLite connections."""
+    """Enable foreign keys, WAL mode, NORMAL sync, and busy timeout on SQLite connections."""
     sync_target = getattr(engine, "sync_engine", engine)
 
     @event.listens_for(sync_target, "connect")
@@ -75,58 +73,53 @@ def attach_sqlite_pragmas(engine) -> None:
         cursor.execute("PRAGMA busy_timeout=30000")
         try:
             cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
         except Exception:
             pass
         cursor.close()
 
 
 def _build_async_engine(url: str, cfg: Settings) -> AsyncEngine:
-    kwargs: dict = {"echo": cfg.db_echo, "pool_pre_ping": True}
-    if url.startswith("sqlite"):
-        _ensure_sqlite_parent_dir(url)
-        kwargs["connect_args"] = {"timeout": 30}
-    else:
-        kwargs["pool_size"] = cfg.db_pool_size
-        kwargs["max_overflow"] = cfg.db_max_overflow
-    eng = create_async_engine(url, **kwargs)
-    if url.startswith("sqlite"):
-        attach_sqlite_pragmas(eng)
+    _ensure_sqlite_parent_dir(url)
+    eng = create_async_engine(
+        url,
+        echo=cfg.db_echo,
+        pool_pre_ping=True,
+        connect_args={"timeout": 30},
+    )
+    attach_sqlite_pragmas(eng)
     return eng
 
 
 def _build_sync_engine(url: str):
-    kwargs: dict = {"pool_pre_ping": True}
-    if url.startswith("sqlite"):
-        _ensure_sqlite_parent_dir(url)
-        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
-    eng = create_engine(url, **kwargs)
-    if url.startswith("sqlite"):
-        attach_sqlite_pragmas(eng)
+    _ensure_sqlite_parent_dir(url)
+    eng = create_engine(
+        url,
+        pool_pre_ping=True,
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    attach_sqlite_pragmas(eng)
     return eng
 
 
 def get_active_database_url() -> str:
     cfg = get_settings()
-    return _active_database_url or cfg.database_url
+    return _active_database_url or cfg.resolved_database_url
 
 
 def get_active_sync_database_url() -> str:
     cfg = get_settings()
     if _active_sync_database_url:
         return _active_sync_database_url
-    if cfg.database_url.startswith("sqlite"):
-        return _derive_sync_url(cfg.database_url, cfg.database_sync_url)
-    return cfg.database_sync_url
+    return cfg.resolved_database_sync_url
 
 
 def get_active_dialect() -> str:
-    url = get_active_database_url()
-    return "sqlite" if url.startswith("sqlite") else "postgresql"
+    return _active_dialect
 
 
 async def initialize_database(force: bool = False) -> str:
-    """Verify PostgreSQL connectivity or fall back cleanly to SQLite when configured."""
-    global _async_engine, _async_session_factory, _sync_engine, _sync_session_factory
+    """Initialize SQLite storage, pragmas, and schema tables if needed."""
     global _active_database_url, _active_sync_database_url, _active_dialect
 
     async with _get_init_lock():
@@ -137,61 +130,20 @@ async def initialize_database(force: bool = False) -> str:
             await dispose_engines()
 
         cfg = get_settings()
-        target_url = cfg.database_url
-        target_sync_url = _derive_sync_url(target_url, cfg.database_sync_url)
+        target_url = cfg.resolved_database_url
+        target_sync_url = cfg.resolved_database_sync_url
 
-        if target_url.startswith("sqlite"):
-            _active_database_url = target_url
-            _active_sync_database_url = target_sync_url
-            _active_dialect = "sqlite"
-            eng = get_async_engine()
-            from app.db import models  # noqa: F401 - register all ORM models
+        _active_database_url = target_url
+        _active_sync_database_url = target_sync_url
+        _active_dialect = "sqlite"
 
-            async with eng.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
-            logger.info("Initialized SQLite database backend at %s", target_url)
-            return _active_dialect
+        eng = get_async_engine()
+        from app.db import models  # noqa: F401 - register all ORM models
 
-        probe_engine = _build_async_engine(target_url, cfg)
-        try:
-            async with asyncio.timeout(4.0):
-                async with probe_engine.connect() as conn:
-                    await conn.execute(text("SELECT 1"))
-            factory = async_sessionmaker(
-                bind=probe_engine,
-                class_=AsyncSession,
-                expire_on_commit=False,
-                autoflush=False,
-            )
-            _async_engine = probe_engine
-            _async_session_factory = factory
-            _async_engines[asyncio.get_running_loop()] = (probe_engine, factory)
-            _active_database_url = target_url
-            _active_sync_database_url = target_sync_url
-            _active_dialect = "postgresql"
-            return _active_dialect
-        except Exception as exc:
-            await probe_engine.dispose()
-            if not cfg.db_fallback_to_sqlite:
-                raise
-
-            sqlite_url = cfg.sqlite_database_url
-            sqlite_sync_url = cfg.sqlite_database_sync_url
-            logger.warning(
-                "PostgreSQL is unavailable (%s). Falling back automatically to SQLite at %s",
-                exc,
-                cfg.sqlite_database_path,
-            )
-            _active_database_url = sqlite_url
-            _active_sync_database_url = sqlite_sync_url
-            _active_dialect = "sqlite"
-
-            eng = get_async_engine()
-            from app.db import models  # noqa: F401 - register all ORM models
-
-            async with eng.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
-            return _active_dialect
+        async with eng.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        logger.info("Initialized SQLite database backend at %s", target_url)
+        return _active_dialect
 
 
 def _get_or_create_loop_engine() -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
@@ -264,7 +216,7 @@ def get_sync_session_factory() -> sessionmaker[Session]:
 
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:
-    """FastAPI dependency yielding a transactional async DB session."""
+    """FastAPI dependency yielding a transactional async SQLite DB session."""
     if _active_database_url is None:
         await initialize_database()
     factory = get_async_session_factory()
@@ -278,18 +230,13 @@ async def get_db_session() -> AsyncIterator[AsyncSession]:
 
 
 @asynccontextmanager
-async def tenant_scoped_session(organization_id: str) -> AsyncIterator[AsyncSession]:
-    """Yield an async session with PostgreSQL session variable set for tenant RLS."""
+async def tenant_scoped_session(_organization_id: str) -> AsyncIterator[AsyncSession]:
+    """Yield an async session (queries explicitly filter by organization_id)."""
     if _active_database_url is None:
         await initialize_database()
     factory = get_async_session_factory()
     async with factory() as session:
         try:
-            if session.bind and session.bind.dialect.name == "postgresql":
-                await session.execute(
-                    text("SET LOCAL app.current_organization_id = :org_id"),
-                    {"org_id": str(organization_id)},
-                )
             yield session
             await session.commit()
         except Exception:
@@ -324,4 +271,4 @@ async def dispose_engines() -> None:
         _sync_session_factory = None
     _active_database_url = None
     _active_sync_database_url = None
-    _active_dialect = "postgresql"
+    _active_dialect = "sqlite"

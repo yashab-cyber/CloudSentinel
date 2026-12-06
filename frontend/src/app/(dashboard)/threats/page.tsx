@@ -57,6 +57,7 @@ export default function ThreatsPage() {
             <option value="aws">AWS</option>
             <option value="azure">Azure</option>
             <option value="gcp">GCP</option>
+            <option value="demo">Demo Sandbox</option>
           </Select>
           <Input placeholder="Filter actor / principal..." value={actor} onChange={(e) => setActor(e.target.value)} />
           <Input placeholder="Filter source IP..." value={sourceIp} onChange={(e) => setSourceIp(e.target.value)} />

@@ -86,7 +86,7 @@ async def get_dashboard_overview(
     )
 
     provider_posture = []
-    for prov in ("aws", "azure", "gcp"):
+    for prov in ("aws", "azure", "gcp", "demo"):
         prov_accts = [a for a in accounts if a.provider == prov]
         prov_assets = [a for a in assets if a.provider == prov]
         prov_open = [f for f in open_findings if f.provider == prov]

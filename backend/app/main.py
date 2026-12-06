@@ -20,6 +20,7 @@ from app.db.session import (
     get_async_session_factory,
     initialize_database,
 )
+from app.workers.tasks import start_background_scheduler, stop_background_scheduler
 
 
 @asynccontextmanager
@@ -29,7 +30,9 @@ async def lifespan(app: FastAPI):
     configure_logging(cfg.log_level, cfg.log_format)
     setup_opentelemetry(cfg)
     await initialize_database()
+    start_background_scheduler()
     yield
+    await stop_background_scheduler()
     await get_rate_limiter().close()
     await dispose_engines()
 

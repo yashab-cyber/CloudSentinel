@@ -139,8 +139,11 @@ class DetectionEngine:
                 "configuration": res.configuration,
             }
 
+            allowed_providers = (
+                ("multi", "demo", "aws") if res.provider == "demo" else ("multi", res.provider)
+            )
             for rule in all_rules:
-                if rule.provider not in ("multi", res.provider):
+                if rule.provider not in allowed_providers:
                     continue
                 if res.resource_type not in (rule.affected_resource_types or []):
                     continue

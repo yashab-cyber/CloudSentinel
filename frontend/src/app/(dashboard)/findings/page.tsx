@@ -43,7 +43,7 @@ function FindingsContent() {
     rule_code: "",
     name: "",
     description: "",
-    provider: "multi" as "aws" | "azure" | "gcp" | "multi",
+    provider: "multi" as "aws" | "azure" | "gcp" | "demo" | "multi",
     affected_resource_types: "storage_bucket",
     risk_category: "storage" as "storage" | "iam" | "network" | "compute" | "database" | "logging",
     severity: "high" as "critical" | "high" | "medium" | "low" | "informational",
@@ -145,6 +145,7 @@ function FindingsContent() {
                 <option value="aws">AWS</option>
                 <option value="azure">Azure</option>
                 <option value="gcp">GCP</option>
+                <option value="demo">Demo Sandbox</option>
               </Select>
               <Select value={category} onChange={(e) => setCategory(e.target.value)}>
                 <option value="">All Categories</option>
@@ -209,11 +210,12 @@ function FindingsContent() {
               <Input placeholder="Resource Types (csv)" value={ruleForm.affected_resource_types} onChange={(e) => setRuleForm({ ...ruleForm, affected_resource_types: e.target.value })} />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-              <Select value={ruleForm.provider} onChange={(e) => setRuleForm({ ...ruleForm, provider: e.target.value as "aws" | "azure" | "gcp" | "multi" })}>
+              <Select value={ruleForm.provider} onChange={(e) => setRuleForm({ ...ruleForm, provider: e.target.value as "aws" | "azure" | "gcp" | "demo" | "multi" })}>
                 <option value="multi">Multi-Cloud</option>
                 <option value="aws">AWS</option>
                 <option value="azure">Azure</option>
                 <option value="gcp">GCP</option>
+                <option value="demo">Demo Sandbox</option>
               </Select>
               <Select value={ruleForm.risk_category} onChange={(e) => setRuleForm({ ...ruleForm, risk_category: e.target.value as "storage" | "iam" | "network" | "compute" | "database" | "logging" })}>
                 <option value="storage">Storage</option>

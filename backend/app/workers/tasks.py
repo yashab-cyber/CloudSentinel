@@ -1,17 +1,17 @@
-"""Distributed Celery background tasks with exponential backoff, idempotency, and DLQ safety."""
+"""In-process asyncio background tasks, retries, dead-letter logging, and periodic scheduler."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import delete, select
 
 from app.adapters.notifications.dispatcher import NotificationDispatcher
+from app.core.config import get_settings
 from app.db.base import utcnow
 from app.db.models import (
     AuditLog,
@@ -23,33 +23,22 @@ from app.db.models import (
     ScheduledScan,
     ThreatFeed,
 )
-from app.db.session import (
-    dispose_current_loop_engine,
-    get_async_session_factory,
-    initialize_database,
-)
+from app.db.session import get_async_session_factory, initialize_database
 from app.engines.reporting.engine import ReportingEngine
 from app.engines.threat_intel.engine import ThreatIntelEngine
 from app.services.scan_orchestrator import CloudScanValidationError, ScanOrchestrator
-from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
-
-async def _run_and_cleanup(coro: Any) -> Any:
-    try:
-        return await coro
-    finally:
-        await dispose_current_loop_engine()
+_scheduler_task: asyncio.Task[None] | None = None
+_active_background_tasks: set[asyncio.Task[Any]] = set()
+_last_retention_run_at: float = 0.0
 
 
-def _run_async(coro: Any) -> Any:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(_run_and_cleanup(coro))
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(lambda: asyncio.run(_run_and_cleanup(coro))).result()
+def record_dead_letter(task_name: str, payload: dict[str, Any], error: str) -> dict[str, Any]:
+    """Record a permanent background task failure after retries are exhausted."""
+    logger.error("Dead-letter task=%s payload=%s error=%s", task_name, payload, error)
+    return {"task": task_name, "error": error, "recorded_at": utcnow().isoformat()}
 
 
 async def _scan_account_async(account_id: str) -> dict[str, Any]:
@@ -83,37 +72,56 @@ async def _scan_account_async(account_id: str) -> dict[str, Any]:
             raise
 
 
-@celery_app.task(
-    bind=True,
-    max_retries=3,
-    autoretry_for=(RuntimeError, ConnectionError, TimeoutError),
-    retry_backoff=True,
-    retry_backoff_max=300,
-    retry_jitter=True,
-)
-def run_cloud_account_scan(self, account_id: str) -> dict[str, Any]:
-    """Scan one cloud account independently so errors never block sibling accounts."""
-    try:
-        return _run_async(_scan_account_async(account_id))
-    except CloudScanValidationError:
-        raise
-    except Exception as exc:
-        if self.request.retries >= self.max_retries:
-            celery_app.send_task(
-                "app.workers.tasks.record_dead_letter",
-                args=["run_cloud_account_scan", {"account_id": account_id}, str(exc)],
-                queue="dlq",
+async def run_cloud_account_scan_async(
+    account_id: str,
+    *,
+    max_retries: int | None = None,
+    base_backoff_seconds: float = 1.0,
+) -> dict[str, Any]:
+    """Run an account scan asynchronously with transient retries (never retrying invalid creds)."""
+    retries = get_settings().background_scan_max_retries if max_retries is None else max_retries
+    attempt = 0
+    while True:
+        try:
+            return await _scan_account_async(account_id)
+        except CloudScanValidationError:
+            raise
+        except (RuntimeError, ConnectionError, TimeoutError) as exc:
+            if attempt >= retries:
+                record_dead_letter("run_cloud_account_scan", {"account_id": account_id}, str(exc))
+                raise
+            delay = min(base_backoff_seconds * (2**attempt), 30.0)
+            attempt += 1
+            logger.warning(
+                "Retrying background scan for account %s (attempt %s/%s) in %.1fs: %s",
+                account_id,
+                attempt,
+                retries,
+                delay,
+                exc,
             )
-        raise
+            await asyncio.sleep(delay)
+        except Exception as exc:
+            record_dead_letter("run_cloud_account_scan", {"account_id": account_id}, str(exc))
+            raise
 
 
-@celery_app.task
-def record_dead_letter(task_name: str, payload: dict[str, Any], error: str) -> dict[str, Any]:
-    logger.error("Dead-letter task=%s payload=%s error=%s", task_name, payload, error)
-    return {"task": task_name, "error": error, "recorded_at": utcnow().isoformat()}
+async def run_cloud_account_scan_background(account_id: str) -> None:
+    """Safe entrypoint for FastAPI BackgroundTasks (logs failures without crashing server)."""
+    try:
+        await run_cloud_account_scan_async(account_id)
+    except Exception as exc:
+        logger.warning("Background scan failed for account %s: %s", account_id, exc)
 
 
-async def _sync_feed_async(feed_id: str) -> int:
+def _track_background_coro(coro: Any) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _active_background_tasks.add(task)
+    task.add_done_callback(_active_background_tasks.discard)
+    return task
+
+
+async def sync_threat_feed_async(feed_id: str) -> int:
     await initialize_database()
     factory = get_async_session_factory()
     async with factory() as db:
@@ -127,12 +135,7 @@ async def _sync_feed_async(feed_id: str) -> int:
         return count
 
 
-@celery_app.task(bind=True, max_retries=3, retry_backoff=True)
-def sync_threat_feed_task(self, feed_id: str) -> int:
-    return _run_async(_sync_feed_async(feed_id))
-
-
-async def _retry_notifications_async() -> int:
+async def retry_pending_notifications_async() -> int:
     await initialize_database()
     factory = get_async_session_factory()
     async with factory() as db:
@@ -153,12 +156,7 @@ async def _retry_notifications_async() -> int:
         return len(failed)
 
 
-@celery_app.task
-def retry_pending_notifications() -> int:
-    return _run_async(_retry_notifications_async())
-
-
-async def _dispatch_scheduled_async() -> int:
+async def dispatch_due_scheduled_jobs_async() -> int:
     await initialize_database()
     factory = get_async_session_factory()
     async with factory() as db:
@@ -175,7 +173,9 @@ async def _dispatch_scheduled_async() -> int:
         dispatched = 0
         for job in due:
             if job.job_type == "full_scan" and job.cloud_account_id:
-                run_cloud_account_scan.delay(str(job.cloud_account_id))
+                _track_background_coro(
+                    run_cloud_account_scan_background(str(job.cloud_account_id))
+                )
             elif job.job_type == "scheduled_report":
                 await ReportingEngine().generate_report(
                     db,
@@ -192,12 +192,7 @@ async def _dispatch_scheduled_async() -> int:
         return dispatched
 
 
-@celery_app.task
-def dispatch_due_scheduled_jobs() -> int:
-    return _run_async(_dispatch_scheduled_async())
-
-
-async def _enforce_retention_async() -> dict[str, int]:
+async def enforce_retention_policies_async() -> dict[str, int]:
     await initialize_database()
     factory = get_async_session_factory()
     deleted_counts = {"events": 0, "snapshots": 0, "audit_logs": 0}
@@ -234,6 +229,56 @@ async def _enforce_retention_async() -> dict[str, int]:
     return deleted_counts
 
 
-@celery_app.task
-def enforce_retention_policies() -> dict[str, int]:
-    return _run_async(_enforce_retention_async())
+async def _scheduler_loop(interval_seconds: int) -> None:
+    """Periodic in-process maintenance loop (replaces external Celery Beat)."""
+    global _last_retention_run_at
+    loop = asyncio.get_running_loop()
+    interval = max(15, interval_seconds)
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            await dispatch_due_scheduled_jobs_async()
+            await retry_pending_notifications_async()
+            now_mono = loop.time()
+            if now_mono - _last_retention_run_at >= 86400:
+                await enforce_retention_policies_async()
+                _last_retention_run_at = now_mono
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Background scheduler tick error: %s", exc)
+
+
+def start_background_scheduler() -> None:
+    """Start the built-in asyncio periodic scheduler when enabled."""
+    global _scheduler_task
+    cfg = get_settings()
+    if not cfg.background_scheduler_enabled or cfg.app_env == "test":
+        return
+    if _scheduler_task is None or _scheduler_task.done():
+        _scheduler_task = asyncio.create_task(
+            _scheduler_loop(cfg.background_scheduler_interval_seconds)
+        )
+        logger.info(
+            "Started built-in asyncio background scheduler (interval=%ss)",
+            cfg.background_scheduler_interval_seconds,
+        )
+
+
+async def stop_background_scheduler() -> None:
+    """Stop periodic scheduler and await pending in-process background tasks cleanly."""
+    global _scheduler_task
+    if _scheduler_task is not None and not _scheduler_task.done():
+        _scheduler_task.cancel()
+        try:
+            await _scheduler_task
+        except asyncio.CancelledError:
+            pass
+    _scheduler_task = None
+
+    if _active_background_tasks:
+        for task in list(_active_background_tasks):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*_active_background_tasks, return_exceptions=True)
+        _active_background_tasks.clear()

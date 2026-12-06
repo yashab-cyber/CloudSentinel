@@ -1,4 +1,4 @@
-"""Integration tests for Celery background tasks and retention cleanup."""
+"""Integration tests for in-process async background tasks and retention cleanup."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 
 from app.db.base import utcnow
 from app.db.models import CloudAccount, CloudEvent, Organization, OrganizationSettings
-from app.workers.tasks import _enforce_retention_async
+from app.workers.tasks import enforce_retention_policies_async
 
 
 @pytest.mark.asyncio
@@ -55,11 +55,10 @@ async def test_retention_policy_prunes_expired_events(db_session, monkeypatch):
     )
     await db_session.commit()
 
-    # Point worker session factory to test DB
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     test_factory = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
     monkeypatch.setattr("app.workers.tasks.get_async_session_factory", lambda: test_factory)
 
-    deleted = await _enforce_retention_async()
+    deleted = await enforce_retention_policies_async()
     assert deleted["events"] >= 1

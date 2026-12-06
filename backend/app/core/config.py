@@ -23,24 +23,16 @@ class Settings(BaseSettings):
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
 
-    # Database
-    database_url: str = (
-        "postgresql+asyncpg://cloudsentinel:cloudsentinel@localhost:5432/cloudsentinel"
-    )
-    database_sync_url: str = (
-        "postgresql+psycopg2://cloudsentinel:cloudsentinel@localhost:5432/cloudsentinel"
-    )
-    db_fallback_to_sqlite: bool = True
+    # Database (SQLite primary with WAL mode)
     sqlite_database_path: str = "./data/cloudsentinel.db"
-    db_pool_size: int = 20
-    db_max_overflow: int = 10
+    database_url: str = ""
+    database_sync_url: str = ""
     db_echo: bool = False
 
-    # Redis & Celery
-    redis_url: str = ""
-    celery_broker_url: str = "redis://localhost:6379/1"
-    celery_result_backend: str = "redis://localhost:6379/2"
-    celery_task_always_eager: bool = False
+    # Built-in Async Background Tasks & Periodic Scheduler
+    background_scheduler_enabled: bool = True
+    background_scheduler_interval_seconds: int = 300
+    background_scan_max_retries: int = 2
 
     # Cryptography & Tokens
     jwt_secret_key: str = Field(
@@ -125,6 +117,31 @@ class Settings(BaseSettings):
     def sqlite_database_sync_url(self) -> str:
         resolved = Path(self.sqlite_database_path).expanduser().resolve()
         return f"sqlite:///{resolved}"
+
+    @property
+    def resolved_database_url(self) -> str:
+        url = (self.database_url or "").strip()
+        if not url:
+            return self.sqlite_database_url
+        if not url.startswith("sqlite"):
+            raise ValueError(
+                "Only SQLite database URLs are supported (e.g. sqlite+aiosqlite:///./data/cloudsentinel.db)."
+            )
+        if url.startswith("sqlite:///"):
+            return "sqlite+aiosqlite:///" + url.removeprefix("sqlite:///")
+        return url
+
+    @property
+    def resolved_database_sync_url(self) -> str:
+        sync_url = (self.database_sync_url or "").strip()
+        if sync_url:
+            if not sync_url.startswith("sqlite"):
+                raise ValueError("Only SQLite sync database URLs are supported.")
+            return sync_url
+        async_url = self.resolved_database_url
+        if async_url.startswith("sqlite+aiosqlite:///"):
+            return "sqlite:///" + async_url.removeprefix("sqlite+aiosqlite:///")
+        return self.sqlite_database_sync_url
 
     @property
     def is_production(self) -> bool:

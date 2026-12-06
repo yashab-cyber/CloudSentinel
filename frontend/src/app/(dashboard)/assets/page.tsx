@@ -63,6 +63,7 @@ function AssetsContent() {
             <option value="aws">AWS</option>
             <option value="azure">Azure</option>
             <option value="gcp">GCP</option>
+            <option value="demo">Demo Sandbox</option>
           </Select>
           <Select value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
             <option value="">All Resource Types</option>

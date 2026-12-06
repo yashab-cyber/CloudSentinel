@@ -208,8 +208,8 @@ def write_env_file(path: Path, values: dict[str, str]) -> None:
     """Write structured `.env` configuration atomically with restrictive permissions."""
     ordered_sections: list[tuple[str, list[str]]] = [
         ("Application", ["APP_ENV", "APP_NAME", "DEBUG", "API_V1_PREFIX", "BACKEND_HOST", "BACKEND_PORT", "FRONTEND_PORT", "FRONTEND_MODE"]),
-        ("Database (SQLite Mode)", ["DATABASE_URL", "DATABASE_SYNC_URL", "DB_FALLBACK_TO_SQLITE", "SQLITE_DATABASE_PATH", "DB_POOL_SIZE", "DB_MAX_OVERFLOW"]),
-        ("Redis & Background Workers", ["REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND", "CELERY_TASK_ALWAYS_EAGER"]),
+        ("Database (SQLite)", ["SQLITE_DATABASE_PATH", "DATABASE_URL", "DATABASE_SYNC_URL"]),
+        ("Background Tasks & Scheduler", ["BACKGROUND_SCHEDULER_ENABLED", "BACKGROUND_SCHEDULER_INTERVAL_SECONDS", "BACKGROUND_SCAN_MAX_RETRIES"]),
         ("Cryptography & Auth", ["JWT_SECRET_KEY", "JWT_ALGORITHM", "ACCESS_TOKEN_EXPIRE_MINUTES", "REFRESH_TOKEN_EXPIRE_DAYS", "CREDENTIAL_ENCRYPTION_KEY", "CREDENTIAL_KEY_VERSION"]),
         ("CORS & HTTP Security", ["CORS_ORIGINS", "MAX_REQUEST_BYTES", "RATE_LIMIT_REQUESTS_PER_MINUTE", "AUTH_RATE_LIMIT_PER_MINUTE", "ENABLE_HSTS"]),
         ("Object Storage", ["OBJECT_STORAGE_BACKEND", "OBJECT_STORAGE_LOCAL_DIR", "OBJECT_STORAGE_BUCKET", "OBJECT_STORAGE_ENDPOINT_URL", "OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY", "OBJECT_STORAGE_REGION"]),
@@ -715,7 +715,8 @@ def configure_environment_and_options(
         or not env_existed
         or is_placeholder_secret(merged.get("JWT_SECRET_KEY"))
         or is_placeholder_secret(merged.get("CREDENTIAL_ENCRYPTION_KEY"))
-        or not merged.get("DATABASE_URL", "").startswith("sqlite")
+        or not merged.get("SQLITE_DATABASE_PATH")
+        or merged.get("DATABASE_URL", "").startswith("postgresql")
     )
 
     if env_existed and not args.reconfigure and not args.non_interactive:
@@ -733,7 +734,7 @@ def configure_environment_and_options(
         "mode": args.mode or merged.get("FRONTEND_MODE") or "prod",
         "run_migrations": not args.skip_migrations,
         "reset_db": False,
-        "start_celery_worker": False,
+        "seed_demo": bool(args.demo),
         "create_admin": False,
         "admin_email": "",
         "admin_name": "",
@@ -819,22 +820,14 @@ def configure_environment_and_options(
         next_api_url = prompt_text("Frontend NEXT_PUBLIC_API_URL", default=_default_api_url(backend_port))
         cors_origins = prompt_text("Allowed CORS_ORIGINS", default=_default_cors(frontend_port))
 
-        # Optional Redis/Celery
-        use_redis = prompt_yes_no(
-            "Enable external Redis + Celery worker (leave 'n' for zero-dependency SQLite async tasks)?",
-            default=False,
+        bg_scheduler_enabled = (
+            "true"
+            if prompt_yes_no(
+                "Enable built-in asyncio background scheduler (scheduled scans, retries, retention)?",
+                default=(merged.get("BACKGROUND_SCHEDULER_ENABLED", "true").lower() != "false"),
+            )
+            else "false"
         )
-        if use_redis:
-            redis_url = prompt_text("REDIS_URL", default=merged.get("REDIS_URL") or "redis://localhost:6379/0")
-            broker_url = prompt_text("CELERY_BROKER_URL", default=merged.get("CELERY_BROKER_URL") or "redis://localhost:6379/1")
-            result_backend = prompt_text("CELERY_RESULT_BACKEND", default=merged.get("CELERY_RESULT_BACKEND") or "redis://localhost:6379/2")
-            celery_eager = "false"
-            run_opts["start_celery_worker"] = True
-        else:
-            redis_url = ""
-            broker_url = merged.get("CELERY_BROKER_URL") or "redis://localhost:6379/1"
-            result_backend = merged.get("CELERY_RESULT_BACKEND") or "redis://localhost:6379/2"
-            celery_eager = "false"
 
         # Optional AI Investigation Provider
         ai_provider = prompt_choice(
@@ -864,14 +857,14 @@ def configure_environment_and_options(
         smtp_port = merged.get("SMTP_PORT", "587")
         smtp_user = merged.get("SMTP_USERNAME", "")
         smtp_pass = merged.get("SMTP_PASSWORD", "")
-        smtp_from = merged.get("SMTP_FROM_EMAIL", "security@cloudsentinel.local")
+        smtp_from = merged.get("SMTP_FROM_EMAIL", "security@cloudsentinel.io")
         smtp_tls = merged.get("SMTP_USE_TLS", "true")
         if prompt_yes_no("Configure SMTP email notifications?", default=bool(smtp_host)):
             smtp_host = prompt_text("SMTP_HOST", default=smtp_host)
             smtp_port = prompt_text("SMTP_PORT", default=smtp_port or "587", validator=_validate_port)
             smtp_user = prompt_text("SMTP_USERNAME", default=smtp_user)
             smtp_pass = prompt_text("SMTP_PASSWORD", default=smtp_pass, secret=True)
-            smtp_from = prompt_text("SMTP_FROM_EMAIL", default=smtp_from or "security@cloudsentinel.local")
+            smtp_from = prompt_text("SMTP_FROM_EMAIL", default=smtp_from or "security@cloudsentinel.io")
             smtp_tls = "true" if prompt_yes_no("Enable SMTP_USE_TLS?", default=smtp_tls.lower() == "true") else "false"
 
         log_level = prompt_choice("Backend LOG_LEVEL", ("info", "debug", "warning"), (merged.get("LOG_LEVEL") or "INFO").lower()).upper()
@@ -886,10 +879,7 @@ def configure_environment_and_options(
         enc_key = merged["CREDENTIAL_ENCRYPTION_KEY"] if not is_placeholder_secret(merged.get("CREDENTIAL_ENCRYPTION_KEY")) else secrets.token_hex(32)
         next_api_url = _default_api_url(backend_port)
         cors_origins = _default_cors(frontend_port)
-        redis_url = "" if not (existing.get("REDIS_URL") and _is_tcp_open("127.0.0.1", 6379)) else existing["REDIS_URL"]
-        broker_url = merged.get("CELERY_BROKER_URL") or "redis://localhost:6379/1"
-        result_backend = merged.get("CELERY_RESULT_BACKEND") or "redis://localhost:6379/2"
-        celery_eager = merged.get("CELERY_TASK_ALWAYS_EAGER") or "false"
+        bg_scheduler_enabled = merged.get("BACKGROUND_SCHEDULER_ENABLED") or "true"
         ai_provider = merged.get("AI_DEFAULT_PROVIDER") or "deterministic"
         ai_api_key = merged.get("AI_API_KEY") or ""
         ai_model = merged.get("AI_MODEL") or ""
@@ -898,7 +888,7 @@ def configure_environment_and_options(
         smtp_port = merged.get("SMTP_PORT") or "587"
         smtp_user = merged.get("SMTP_USERNAME") or ""
         smtp_pass = merged.get("SMTP_PASSWORD") or ""
-        smtp_from = merged.get("SMTP_FROM_EMAIL") or "security@cloudsentinel.local"
+        smtp_from = merged.get("SMTP_FROM_EMAIL") or "security@cloudsentinel.io"
         smtp_tls = merged.get("SMTP_USE_TLS") or "true"
         log_level = merged.get("LOG_LEVEL") or "INFO"
 
@@ -923,8 +913,23 @@ def configure_environment_and_options(
         objects_resolved = (ROOT_DIR / objects_resolved).resolve()
     objects_resolved.mkdir(parents=True, exist_ok=True)
 
+    cleaned_merged = {
+        k: v
+        for k, v in merged.items()
+        if k
+        not in (
+            "DB_FALLBACK_TO_SQLITE",
+            "DB_POOL_SIZE",
+            "DB_MAX_OVERFLOW",
+            "REDIS_URL",
+            "CELERY_BROKER_URL",
+            "CELERY_RESULT_BACKEND",
+            "CELERY_TASK_ALWAYS_EAGER",
+        )
+    }
+
     final_env: dict[str, str] = {
-        **merged,
+        **cleaned_merged,
         "APP_ENV": app_env,
         "APP_NAME": merged.get("APP_NAME") or "CloudSentinel",
         "DEBUG": "true" if app_env == "development" else "false",
@@ -933,16 +938,12 @@ def configure_environment_and_options(
         "BACKEND_PORT": backend_port,
         "FRONTEND_PORT": frontend_port,
         "FRONTEND_MODE": run_opts["mode"],
+        "SQLITE_DATABASE_PATH": str(sqlite_resolved),
         "DATABASE_URL": f"sqlite+aiosqlite:///{sqlite_resolved}",
         "DATABASE_SYNC_URL": f"sqlite:///{sqlite_resolved}",
-        "DB_FALLBACK_TO_SQLITE": "true",
-        "SQLITE_DATABASE_PATH": str(sqlite_resolved),
-        "DB_POOL_SIZE": merged.get("DB_POOL_SIZE") or "20",
-        "DB_MAX_OVERFLOW": merged.get("DB_MAX_OVERFLOW") or "10",
-        "REDIS_URL": redis_url,
-        "CELERY_BROKER_URL": broker_url,
-        "CELERY_RESULT_BACKEND": result_backend,
-        "CELERY_TASK_ALWAYS_EAGER": celery_eager,
+        "BACKGROUND_SCHEDULER_ENABLED": bg_scheduler_enabled,
+        "BACKGROUND_SCHEDULER_INTERVAL_SECONDS": merged.get("BACKGROUND_SCHEDULER_INTERVAL_SECONDS") or "300",
+        "BACKGROUND_SCAN_MAX_RETRIES": merged.get("BACKGROUND_SCAN_MAX_RETRIES") or "2",
         "JWT_SECRET_KEY": jwt_secret,
         "JWT_ALGORITHM": merged.get("JWT_ALGORITHM") or "HS256",
         "ACCESS_TOKEN_EXPIRE_MINUTES": merged.get("ACCESS_TOKEN_EXPIRE_MINUTES") or "30",
@@ -985,7 +986,12 @@ def configure_environment_and_options(
             )
         if not args.skip_migrations:
             run_opts["run_migrations"] = prompt_yes_no("Run Alembic database migrations before launch?", default=True)
-        if app_env == "development" and _db_has_no_users(sqlite_resolved if not run_opts["reset_db"] else None):
+        if not run_opts["seed_demo"] and _db_has_no_users(sqlite_resolved if not run_opts["reset_db"] else None):
+            run_opts["seed_demo"] = prompt_yes_no(
+                "Seed realistic Demo Cloud Target (demo@cloudsentinel.io) for immediate walkthrough?",
+                default=False,
+            )
+        if not run_opts["seed_demo"] and app_env == "development" and _db_has_no_users(sqlite_resolved if not run_opts["reset_db"] else None):
             if prompt_yes_no("Database has no users yet. Create an initial Organization & Admin user on startup?", default=False):
                 run_opts["create_admin"] = True
                 run_opts["admin_email"] = prompt_text(
@@ -1275,6 +1281,17 @@ def launch_and_supervise(
     child_env["PYTHONPATH"] = str(BACKEND_DIR)
 
     prepare_database(backend_py, child_env, run_opts)
+    if run_opts.get("seed_demo"):
+        log_info("Seeding Demo Cloud Target (DemoCloudAdapter, events, IOC, compliance, AI report)...")
+        demo_res = subprocess.run(
+            [str(backend_py), str(ROOT_DIR / "scripts" / "demo_target.py")],
+            cwd=str(BACKEND_DIR),
+            env=child_env,
+            check=False,
+        )
+        if demo_res.returncode != 0:
+            log_err("Demo Cloud Target seeding failed.")
+            return demo_res.returncode
     prepare_frontend_build(
         child_env,
         mode=run_opts["mode"],
@@ -1329,27 +1346,7 @@ def launch_and_supervise(
 
         _bootstrap_admin(str(backend_port), run_opts)
 
-        # 2. Start optional Celery worker if Redis is explicitly enabled & reachable
-        if run_opts.get("start_celery_worker") and env_cfg.get("REDIS_URL"):
-            log_info("Launching Celery worker...")
-            worker_cmd = [
-                str(backend_py),
-                "-m",
-                "celery",
-                "-A",
-                "app.workers.celery_app",
-                "worker",
-                "--loglevel=info",
-                "-Q",
-                "default,scans,notifications,reports",
-            ]
-            wk_proc = subprocess.Popen(worker_cmd, cwd=str(BACKEND_DIR), env=child_env, **popen_kwargs)
-            procs.append(("worker", wk_proc))
-            t_wk = threading.Thread(target=_stream_output, args=(wk_proc, "worker", "35"), daemon=True)
-            t_wk.start()
-            threads.append(t_wk)
-
-        # 3. Start Next.js Frontend
+        # 2. Start Next.js Frontend
         fe_env = child_env.copy()
         fe_env["PORT"] = str(frontend_port)
         fe_env["HOSTNAME"] = bind_host
@@ -1374,6 +1371,11 @@ def launch_and_supervise(
         _wait_for_http(f"http://127.0.0.1:{frontend_port}/login", fe_proc, "frontend", timeout_s=60.0)
         log_ok(f"Frontend UI ready at http://localhost:{frontend_port}")
 
+        demo_banner = (
+            "  Demo Login    : demo@cloudsentinel.io / DemoCloudSentinel!2026\n"
+            if run_opts.get("seed_demo")
+            else ""
+        )
         print(
             f"\n{_c('32;1', '=' * 72)}\n"
             f"{_c('32;1', '  CloudSentinel SQLite Stack is Running!')}\n"
@@ -1385,6 +1387,7 @@ def launch_and_supervise(
             f"  SQLite File   : {env_cfg['SQLITE_DATABASE_PATH']}\n"
             f"  Object Store  : {env_cfg['OBJECT_STORAGE_LOCAL_DIR']}\n"
             f"  AI Provider   : {env_cfg['AI_DEFAULT_PROVIDER']}\n"
+            f"{demo_banner}"
             f"  Press Ctrl+C to stop all services cleanly.\n"
             f"{_c('32;1', '=' * 72)}\n"
         )
@@ -1416,6 +1419,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--yes", "--non-interactive", dest="non_interactive", action="store_true", help="Accept defaults without interactive prompts.")
     parser.add_argument("--reconfigure", action="store_true", help="Force interactive .env setup even when .env already exists.")
+    parser.add_argument("--demo", action="store_true", help="Seed realistic Demo Cloud Target (demo@cloudsentinel.io) before starting.")
     parser.add_argument("--mode", choices=("prod", "dev"), default=None, help="Frontend runtime mode (prod=standalone, dev=next dev).")
     parser.add_argument("--rebuild", action="store_true", help="Force Next.js production rebuild before launch.")
     parser.add_argument("--skip-install", action="store_true", help="Do not auto-install missing dependencies.")

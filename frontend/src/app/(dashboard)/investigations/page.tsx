@@ -115,7 +115,7 @@ function InvestigationsContent() {
 
       <Card className="space-y-3 border-cyan-500/20">
         <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Unified Investigation Search (PostgreSQL Full-Text & Telemetry)
+          Unified Investigation Search (SQLite Indexed Telemetry & Posture)
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
           <Input
@@ -128,6 +128,7 @@ function InvestigationsContent() {
             <option value="aws">AWS</option>
             <option value="azure">Azure</option>
             <option value="gcp">GCP</option>
+            <option value="demo">Demo Sandbox</option>
           </Select>
           <Select value={searchSeverity} onChange={(e) => setSearchSeverity(e.target.value)}>
             <option value="">All Severities</option>

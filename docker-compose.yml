@@ -1,46 +1,4 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-cloudsentinel}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cloudsentinel_dev}
-      POSTGRES_DB: ${POSTGRES_DB:-cloudsentinel}
-    volumes:
-      - pg_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cloudsentinel}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    restart: unless-stopped
-
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${OBJECT_STORAGE_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${OBJECT_STORAGE_SECRET_KEY:-minioadmin_change_me}
-    volumes:
-      - minio_data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-
   opa:
     image: openpolicyagent/opa:latest
     command: ["run", "--server", "--addr", ":8181", "/policies"]
@@ -56,58 +14,16 @@ services:
     env_file:
       - .env.development.example
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cloudsentinel}:${POSTGRES_PASSWORD:-cloudsentinel_dev}@postgres:5432/${POSTGRES_DB:-cloudsentinel}
-      DATABASE_SYNC_URL: postgresql+psycopg2://${POSTGRES_USER:-cloudsentinel}:${POSTGRES_PASSWORD:-cloudsentinel_dev}@postgres:5432/${POSTGRES_DB:-cloudsentinel}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/1
-      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      SQLITE_DATABASE_PATH: /app/data/cloudsentinel.db
+      OBJECT_STORAGE_BACKEND: local
+      OBJECT_STORAGE_LOCAL_DIR: /app/data/objects
       OPA_URL: http://opa:8181
     command: >
-      sh -c "alembic upgrade head && gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w 4 -b 0.0.0.0:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    volumes:
+      - sqlite_data:/app/data
     ports:
       - "8000:8000"
-    restart: unless-stopped
-
-  worker:
-    build:
-      context: ./backend
-    env_file:
-      - .env.development.example
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cloudsentinel}:${POSTGRES_PASSWORD:-cloudsentinel_dev}@postgres:5432/${POSTGRES_DB:-cloudsentinel}
-      DATABASE_SYNC_URL: postgresql+psycopg2://${POSTGRES_USER:-cloudsentinel}:${POSTGRES_PASSWORD:-cloudsentinel_dev}@postgres:5432/${POSTGRES_DB:-cloudsentinel}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/1
-      CELERY_RESULT_BACKEND: redis://redis:6379/2
-      OPA_URL: http://opa:8181
-    command: celery -A app.workers.celery_app worker -Q default,scans,notifications,reports --loglevel=info --concurrency=4
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-
-  beat:
-    build:
-      context: ./backend
-    env_file:
-      - .env.development.example
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cloudsentinel}:${POSTGRES_PASSWORD:-cloudsentinel_dev}@postgres:5432/${POSTGRES_DB:-cloudsentinel}
-      DATABASE_SYNC_URL: postgresql+psycopg2://${POSTGRES_USER:-cloudsentinel}:${POSTGRES_PASSWORD:-cloudsentinel_dev}@postgres:5432/${POSTGRES_DB:-cloudsentinel}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/1
-      CELERY_RESULT_BACKEND: redis://redis:6379/2
-    command: celery -A app.workers.celery_app beat --loglevel=info
-    depends_on:
-      redis:
-        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -130,15 +46,6 @@ services:
     depends_on:
       - backend
       - frontend
-    restart: unless-stopped
-
-  otel-collector:
-    image: otel/opentelemetry-collector:0.111.0
-    command: ["--config=/etc/otel/config.yml"]
-    volumes:
-      - ./infra/monitoring/otel-collector-config.yml:/etc/otel/config.yml:ro
-    ports:
-      - "4317:4317"
     restart: unless-stopped
 
   prometheus:
@@ -167,8 +74,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  pg_data:
-  redis_data:
-  minio_data:
+  sqlite_data:
   prom_data:
   grafana_data:

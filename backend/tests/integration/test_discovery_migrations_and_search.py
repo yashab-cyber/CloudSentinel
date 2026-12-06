@@ -1,4 +1,4 @@
-"""Integration tests for incremental asset discovery, snapshot diffing, and PostgreSQL FTS search."""
+"""Integration tests for incremental asset discovery, snapshot diffing, and SQLite search."""
 
 from __future__ import annotations
 

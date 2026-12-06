@@ -7,55 +7,58 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![SQLite WAL](https://img.shields.io/badge/Database-SQLite%20WAL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 
-CloudSentinel is a production-grade, multi-tenant **Cloud Security Posture Management (CSPM)** and **Cloud Threat Detection** platform. It continuously inventories cloud infrastructure across **Amazon Web Services (AWS)**, **Microsoft Azure**, and **Google Cloud Platform (GCP)**, evaluates deterministic Python and **Open Policy Agent (OPA) Rego** rules, detects behavioural anomalies and threat intelligence IOCs, correlates multi-stage attack chains into deduplicated incidents, grounds AI-assisted investigations strictly in collected evidence, maps technical controls to 7 compliance frameworks, and enforces approval-gated remediation workflows.
+CloudSentinel is a production-grade, multi-tenant **Cloud Security Posture Management (CSPM)** and **Cloud Threat Detection** platform engineered cleanly around **SQLite (WAL mode)** and FastAPI's built-in **`asyncio` background workers & scheduler** — requiring zero external PostgreSQL, Redis, or Celery daemons while keeping enterprise-grade security controls intact.
+
+It supports connecting **AWS**, **Azure**, **GCP**, and a built-in stateful **Demo Sandbox Cloud Target** for live presentations and academic evaluation: discovering assets & topology relationships, evaluating deterministic Python and **OPA/Rego** rules, detecting behavioural anomalies and Threat Intelligence IOCs, correlating attack chains into incidents, generating evidence-grounded AI investigations, assessing 7 compliance frameworks, and executing approval-gated remediations with rollback.
+
+---
+
+## Architecture & Why SQLite + Built-in Asyncio Replaces Postgres / Redis / Celery
+
+- **Database (`SQLite` with WAL + Foreign Keys)**: Instead of requiring an external PostgreSQL server, CloudSentinel runs natively on SQLite with `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=30000`, `PRAGMA synchronous=NORMAL`, Alembic schema migrations, and online `sqlite3.backup()` hot backups (`scripts/sqlite_ops.py`).
+- **Background Jobs & Rate Limiting (No Redis or Celery Needed)**: Previously Redis/Celery were included for multi-node distributed task queues, Beat cron jobs, and distributed rate limiting. In this streamlined architecture, JWT session revocation already queries SQLite directly (`UserSession`), sliding-window rate limiting runs cleanly in-process via `asyncio.Lock`, and async scans, retries, notification retries, scheduled jobs, and data retention execute via FastAPI `BackgroundTasks` and an in-process `asyncio` scheduler managed in [app/workers/tasks.py](backend/app/workers/tasks.py) and [app/main.py](backend/app/main.py).
+
+```mermaid
+flowchart LR
+    UI["Next.js 16 TypeScript SOC UI<br/>(Tailwind + TanStack Query + Recharts + Zod)"] --> API["FastAPI REST API<br/>(/api/v1 + OpenAPI + Rate Limiter)"]
+    API --> SQLITE["SQLite WAL Database<br/>(38 Tables + Alembic Migrations)"]
+    API --> OBJ["Local Object Storage<br/>(./data/objects PDF/CSV Reports)"]
+    API --> BG["In-Process Asyncio Tasks & Scheduler<br/>(Scans, Retries, Reports, Retention)"]
+    API --> OPA["OPA Rego Server<br/>(:8181 Optional + Embedded Rego Fallback)"]
+    API --> AI["AI Investigation Engine<br/>(OpenAI / Anthropic / Ollama / Deterministic)"]
+    BG --> ADAPTERS["CloudProviderAdapter Registry<br/>(AWS, Azure, GCP, Demo Sandbox Target)"]
+    ADAPTERS --> TARGETS["Cloud Accounts & Demo Sandbox Target"]
+```
 
 ---
 
 ## Core Design Principles
 
-1. **Read-Only Cloud Defaults**: Cloud connections default strictly to `read_only` permissions (AWS `SecurityAudit` cross-account role with `ExternalId`, Azure `Security Reader`, GCP `roles/iam.securityReviewer` + `roles/viewer`). Root credentials and `:root` role ARNs are rejected at validation time.
-2. **Zero Fabricated Metrics**: Every dashboard metric, asset risk score, compliance status, finding, and PDF/CSV report is computed from live database records and provider APIs.
-3. **Evidence-Grounded AI**: AI investigations strictly separate `confirmed_observations` (tied to stored DB evidence IDs), `suspected_threats`, and `ai_hypotheses`. Credentials are scrubbed, cloud logs are fenced inside `<untrusted_cloud_data>` tags against prompt injection, and a deterministic fallback engine operates when no LLM key is configured.
-4. **Safety-Gated Remediation**: Live mutations require both organization-level `allow_write_remediation=true` and account-level `access_mode="read_write"`, explicit approval (plus dual-control approval for emergency actions), before/after diffs, dry-run simulation, and provider verification before marking success.
-5. **Hardened Platform Security**: `bcrypt` password hashing, rotating JWT sessions, RFC 6238 TOTP MFA, 5-role backend RBAC, `HKDF-SHA256` + `AES-256-GCM` credential encryption bound to `organization_id`, SSRF outbound filtering, sliding-window rate limits, CSP/HSTS headers, and SHA-256 hash-chained audit logs.
+1. **Read-Only Cloud Defaults**: Cloud connections default strictly to `read_only` permissions (`AWS` cross-account `ExternalId`, `Azure` Service Principal / Managed Identity, `GCP` Workload Identity / Service Account, and `Demo Sandbox`). Root credentials and `:root` ARNs are rejected at validation time.
+2. **Transparent Demo Target vs. Real Clouds**: Real AWS/Azure/GCP adapters make authentic SDK/API calls and fail honestly if credentials are missing. The built-in **`demo` Sandbox Adapter** ([demo.py](backend/app/adapters/cloud/demo.py)) is explicitly labeled **`DEMO`** so college project demos work live without real cloud billing accounts.
+3. **Evidence-Grounded AI**: AI investigations separate `confirmed_observations` (linked to stored finding/event IDs), `suspected_threats`, and `ai_hypotheses`, redact credentials, fence untrusted logs in `<untrusted_cloud_data>`, and use a deterministic grounded fallback when no external LLM key is configured.
+4. **Safety-Gated Remediation**: Live changes require organization `allow_write_remediation=true`, account `access_mode="read_write"`, explicit approval, dry-run diff preview, provider verification, and rollback support.
+5. **Hardened Security**: `bcrypt` password hashing, rotating JWT sessions, RFC 6238 TOTP MFA, 5-role RBAC, `HKDF-SHA256` + `AES-256-GCM` credential encryption bound to `organization_id`, SSRF outbound filtering, rate limiting, security headers, and SHA-256 hash-chained audit logs.
 
 ---
 
-## System Architecture
+## Demo Cloud Target (College Project Presentation Ready)
 
-```mermaid
-flowchart LR
-    UI["Next.js 16 TypeScript SOC UI<br/>(Tailwind + TanStack Query + Recharts + Zod)"] --> NGINX["Nginx Reverse Proxy<br/>(Rate Limit + Security Headers)"]
-    NGINX --> API["FastAPI REST API<br/>(/api/v1 + OpenAPI)"]
-    API --> PG["PostgreSQL 16+ / SQLite Fallback<br/>(38 Tables + Full-Text Search)"]
-    API --> REDIS["Redis 7+ / Local Fallback<br/>(Rate Limit, Token Revocation, Celery Broker)"]
-    API --> OBJ["Object Storage<br/>(S3 / MinIO / Local Store)"]
-    API --> OPA["OPA Rego Server<br/>(:8181 + Embedded Rego Fallback)"]
-    API --> AI["AI Investigation Engine<br/>(OpenAI / Anthropic / Ollama / Deterministic)"]
-    REDIS --> WORKER["Celery Workers & Beat<br/>(Scans, Notifications, Reports, DLQ, Retention)"]
-    WORKER --> ADAPTERS["CloudProviderAdapter Registry<br/>(AWS boto3, Azure ARM/Graph, GCP REST)"]
-    ADAPTERS --> CLOUDS["AWS / Azure / GCP Accounts"]
-    API --> OBS["OpenTelemetry + Prometheus + Grafana"]
-```
+CloudSentinel ships with a stateful **Demo Cloud Target** (`DemoCloudAdapter`, `provider="demo"`) plus an automated seeder (`scripts/demo_target.py`):
+- **8 Realistic Cloud Assets**: Exposed customer S3 bucket, wildcard IAM role, IAM user with stale key & disabled MFA, open SSH/PostgreSQL security group, public VM running IMDSv1, unencrypted public database, disabled CloudTrail logging, public Kubernetes endpoint, plus a compliant KMS key.
+- **Simulated Attack Chain Telemetry**: Console sign-in from known bad IOC IP `198.51.100.77` -> `AssumeRole` -> `PutUserPolicy` -> `StopLogging` -> `850 MB GetObject` exfiltration, automatically correlated into an active Critical **Incident** with Timeline & Threat Intel IOC hits.
+- **Stateful Remediation & Rollback**: Executing remediation actions (e.g., `s3_block_public_access`, `s3_enable_encryption`, `ec2_enforce_imdsv2`, `sg_restrict_ingress`, `iam_revoke_access_key`) mutates the sandbox target state so re-scanning automatically marks fixed findings **`resolved`** and increases the **Posture Score**, and rolling back restores pre-change state cleanly.
 
----
-
-## Feature Matrix
-
-| Subsystem | Implemented Capabilities |
-| :--- | :--- |
-| **Multi-Cloud Adapters** | `AWSCloudAdapter` (STS `AssumeRole`, IAM, S3, EC2, VPC, SG, EBS, KMS, RDS, EKS, Lambda, ELBv2, API Gateway v2, CloudTrail, GuardDuty); `AzureCloudAdapter` (Managed Identity / Entra Service Principal, ARM, Graph, Storage, VMs, NSGs, Key Vault, Defender for Cloud, Activity Logs); `GCPCloudAdapter` (Workload Identity / Service Account JWT, Storage, Compute, VPC Firewalls, IAM, Cloud Audit Logs, Security Command Center). |
-| **Asset Discovery** | Continuous discovery across 18+ resource categories, SHA-256 `config_hash` change detection, `ResourceSnapshot` diffs, and `ResourceRelationship` topology edges. |
-| **Misconfiguration Engine** | 35 built-in rules across Storage, IAM, Network, Compute, Database, and Logging (`backend/app/engines/detection/catalog.py`), 6 OPA/Rego policy bundles (`policies/rego/*.rego`), plus custom AST & Rego rules via `POST /api/v1/rules`. |
-| **Threat Monitoring & Correlation** | Login bursts, API frequency spikes, impossible travel / geographic context (never classifying an IP malicious solely by geography), privilege escalation, defense evasion, and data exfiltration bursts correlated into deduplicated `Incident` timelines. |
-| **Threat Intelligence** | `stix_json`, `json_list`, and `csv` external feeds + manual IOCs (`ip`, `cidr`, `domain`, `credential_hash_prefix`, `user_agent`) with source attribution, expiration, confidence scoring, and false-positive management. |
-| **Risk & Posture Scoring** | Transparent `calculate_finding_risk_score()`, `calculate_asset_risk_score()`, and `calculate_posture_score()` with explicit `scoring_breakdown` JSON. |
-| **AI Investigation** | `AIInvestigationEngine` with secret redaction (`sanitizer.py`), untrusted log fencing, evidence citation validation (`grounding.py`), configurable OpenAI/Anthropic/Ollama providers, and deterministic evidence fallback. |
-| **Controlled Remediation** | `propose` -> `approve` (dual-control for emergency) -> `dry_run` / `execute` -> provider confirmation -> `rollback` for S3 Public Access Block, S3 encryption, EC2 IMDSv2, IAM access key deactivation, Azure Storage blob access, and GCS uniform access. |
-| **Compliance Mapping** | Technical control assessments for **CIS Benchmarks**, **NIST CSF 2.0**, **NIST SP 800-53 Rev. 5**, **ISO/IEC 27001:2022**, **SOC 2**, **PCI DSS v4.0**, and **GDPR Art. 32** (explicitly distinguished from legal certification). |
-| **Notifications & Reports** | Encrypted Email (SMTP), Slack, Microsoft Teams, and HMAC-SHA256 signed Webhooks with deduplication and retry backoff; PDF (ReportLab) & CSV reports stored in S3/MinIO or local object storage. |
-| **Enterprise Auth & RBAC** | Email/password (`bcrypt`), email verification, password reset, TOTP MFA + recovery codes, OIDC authorize URL integration, session management, 5 system roles (`Organization Owner`, `Security Administrator`, `Security Analyst`, `Auditor`, `Viewer`), and strict `organization_id` isolation. |
+Launch the demo either from CLI or directly from the Web UI:
+- **One-Command Demo Launch**:
+  ```bash
+  make demo
+  # or: python3 start.py --yes --demo
+  ```
+  Log in at `http://localhost:3000/login` with **`demo@cloudsentinel.io`** / **`DemoCloudSentinel!2026`**.
+- **Web UI Button**: Sign in -> go to **Cloud Accounts** (`/cloud-accounts`) -> click **Launch Demo Target** (or connect a custom `demo` account).
 
 ---
 
@@ -63,53 +66,55 @@ flowchart LR
 
 ```text
 CloudSentinel/
-├── .github/                  # CI/CD, CodeQL, release workflows, Dependabot, issue & PR templates
+├── .github/                  # CI/CD (SQLite tests + Next.js build + Rego + Trivy) & CodeQL
 ├── backend/
-│   ├── alembic/              # Database migrations (PostgreSQL schema + GIN FTS triggers + SQLite batch support)
+│   ├── alembic/              # SQLite database migrations
 │   ├── app/
-│   │   ├── adapters/         # Cloud providers (aws, azure, gcp) & notification dispatcher
+│   │   ├── adapters/         # Cloud providers (aws, azure, gcp, demo) & notification dispatcher
 │   │   ├── api/v1/           # Versioned FastAPI routers
-│   │   ├── core/             # Config, AEAD crypto, SSRF guard, rate limit, metrics, middleware, storage
-│   │   ├── db/               # SQLAlchemy async models (38 tables) & session management
+│   │   ├── core/             # Config, AEAD crypto, SSRF guard, asyncio rate limiter, metrics, storage
+│   │   ├── db/               # SQLAlchemy async models (38 tables) & SQLite WAL session engine
 │   │   ├── engines/          # discovery, detection, scoring, threat, threat_intel, correlation, ai, compliance, remediation, reporting
 │   │   ├── schemas/          # Strict Pydantic v2 request/response schemas
-│   │   ├── services/         # Auth, RBAC, audit chain, scan orchestrator, unified FTS search
-│   │   └── workers/          # Celery app, beat schedule, async scan/sync/retry/retention/DLQ tasks
-│   └── tests/                # Unit, integration, security, and end-to-end test suites
+│   │   ├── services/         # Auth, RBAC, audit chain, scan orchestrator, SQLite search
+│   │   └── workers/          # Built-in asyncio background tasks, retries & periodic scheduler
+│   └── tests/                # Unit, integration, security, demo target, and E2E tests
 ├── frontend/                 # Next.js 16 + TypeScript + Tailwind + Recharts + TanStack Query + Zod
 ├── policies/rego/            # OPA Rego security policies (storage, iam, network, compute, database, logging)
-├── infra/
-│   ├── helm/cloudsentinel/   # Kubernetes Helm chart
-│   ├── k8s/                  # Base Namespace/ConfigMap/Secret + Workloads/Ingress manifests
-│   ├── monitoring/           # Prometheus scrape/alerts, Grafana dashboards, OpenTelemetry Collector
-│   ├── nginx/                # Hardened Nginx reverse proxy config
-│   └── terraform/            # Read-only cloud onboarding IaC modules (AWS, Azure, GCP)
-├── scripts/                  # PostgreSQL backup, verify, restore, and local test helpers
-├── docs/                     # Complete technical, security, API, and operational documentation
+├── infra/                    # Helm, K8s, Nginx, Prometheus/Grafana/OTel, Terraform cloud onboarding
+├── scripts/
+│   ├── demo_target.py        # Demo Cloud Target seeder & reset helper
+│   └── sqlite_ops.py         # Online SQLite hot backup, integrity verify, and restore
+├── docs/                     # Architecture, API, Security, AI, Detection Rules & Troubleshooting docs
 ├── start.py                  # Interactive SQLite bootstrapper, dependency installer & stack launcher
-├── docker-compose.yml        # Full local production-like stack
-└── Makefile                  # Common dev, migration, test, and backup targets
+├── docker-compose.yml        # Local SQLite + Nginx + OPA + Prometheus + Grafana stack
+└── Makefile                  # Common start, demo, migrate, test, build, and backup targets
 ```
 
 ---
 
 ## Quick Start
 
-### Option 1: One-Command SQLite Quick Start (`start.py`) — Zero External Databases Required
+### Option 1: One-Command SQLite Quick Start (`start.py`) — Recommended
 
-[`start.py`](start.py) uses only the Python standard library so you can run it on a clean host before dependencies or `.env` exist. It verifies system requirements (`Python 3.12+`, `Node.js 18+`, `npm`), creates a virtualenv / installs missing Python (`backend/requirements.txt`) and frontend (`frontend/node_modules`) packages if missing, interactively prompts for `.env` and startup options, runs Alembic migrations against SQLite, builds/syncs the Next.js UI, and launches and supervises the full stack.
+[`start.py`](start.py) uses only the Python standard library. It verifies system tools (`Python 3.12+`, `Node.js 18+`, `npm`), creates a virtualenv / installs missing Python (`backend/requirements.txt`) and frontend (`frontend/node_modules`) packages if absent, interactively prompts for `.env` and startup options, migrates SQLite with Alembic, prepares the Next.js build, and supervises the full stack cleanly.
 
 ```bash
-# Interactive setup: checks system/packages, asks .env & runtime options, migrates SQLite, and starts API + UI
+# Interactive setup: check/install deps, prompt for .env & options, migrate SQLite, and start API + UI
 python3 start.py
 
-# Non-interactive SQLite start (accepts defaults, auto-generates strong random JWT & encryption keys)
+# Launch complete Demo Cloud Target + full stack (demo@cloudsentinel.io / DemoCloudSentinel!2026)
+python3 start.py --yes --demo
+# or via Makefile:
+make demo
+
+# Non-interactive SQLite start (accepts defaults, auto-generates strong JWT & encryption keys)
 python3 start.py --yes
 
-# Verify system tools, Python/npm dependencies, and .env configuration without launching servers
+# Verify system tools, Python/npm dependencies, and .env configuration without starting servers
 python3 start.py --check-only
 
-# Force interactive .env & AI/SMTP/runtime reconfiguration even when .env already exists
+# Force interactive .env & AI/SMTP/runtime reconfiguration
 python3 start.py --reconfigure
 
 # Run Next.js in hot-reload dev mode or force a fresh standalone production build
@@ -130,6 +135,7 @@ python3 start.py --help
 | :--- | :--- |
 | `--yes`, `--non-interactive` | Skip interactive prompts and accept defaults/existing `.env`. |
 | `--reconfigure` | Force interactive `.env`, AI provider, SMTP, and port setup even if `.env` exists. |
+| `--demo` | Seed realistic Demo Cloud Target (`demo@cloudsentinel.io`) before starting services. |
 | `--mode {prod,dev}` | Frontend mode: `prod` (Next.js standalone server) or `dev` (`next dev`). |
 | `--rebuild` | Force `npm run build` before launching in `prod` mode. |
 | `--skip-install` | Verify packages without auto-installing missing OS/Python/npm dependencies. |
@@ -139,57 +145,36 @@ python3 start.py --help
 | `--frontend-port PORT` | Override Next.js frontend port (default `3000`). |
 | `--check-only` | Run system, dependency, and `.env` checks and exit without starting servers. |
 
-What the interactive `start.py` wizard configures for you:
-- **Environment & Ports**: `APP_ENV` (`development` / `production`), bind host, backend & frontend ports, `NEXT_PUBLIC_API_URL`, `CORS_ORIGINS`, and `prod` vs `dev` mode.
-- **SQLite & Local Storage**: `DATABASE_URL=sqlite+aiosqlite:///...`, `DATABASE_SYNC_URL=sqlite:///...`, `DB_FALLBACK_TO_SQLITE=true`, `SQLITE_DATABASE_PATH` (`./data/cloudsentinel.db`), and `OBJECT_STORAGE_LOCAL_DIR` (`./data/objects`).
-- **Cryptographic Secrets**: Auto-generates 64-character random hex secrets for `JWT_SECRET_KEY` and `CREDENTIAL_ENCRYPTION_KEY` (or lets you enter custom `>= 32`-char keys) and writes `.env` with `0600` permissions.
-- **Optional Integrations**: External Redis + Celery worker (optional; SQLite uses in-process async `BackgroundTasks` fallback when disabled), AI provider (`deterministic`, `openai`, `anthropic`, or `ollama` with key/model/base URL), and SMTP email notification settings.
-- **Startup Helpers**: Optional SQLite reset confirmation if a DB exists, Alembic migrations, initial verified admin user + organization creation when the DB is empty, and automatic browser launch. Press `Ctrl+C` to stop all child services cleanly.
-
-### Option 2: Docker Compose (Full Distributed Stack)
+### Option 2: Docker Compose (SQLite Volume + Nginx + OPA + Monitoring)
 
 ```bash
-# 1. Copy environment template and configure unique secrets
-cp .env.example .env
-# IMPORTANT: Generate unique random values for JWT_SECRET_KEY and CREDENTIAL_ENCRYPTION_KEY
-
-# 2. Launch PostgreSQL, Redis, MinIO, OPA, Backend, Worker, Beat, Frontend, Nginx, OTel, Prometheus & Grafana
+# Launch OPA, SQLite Backend API, Next.js Frontend, Nginx, Prometheus & Grafana
 docker compose up --build -d
 
-# 3. Verify API health & database readiness
+# Verify API health & SQLite database readiness
 curl -s http://localhost:8000/health
 curl -s http://localhost:8000/ready
 
-# 4. Stop stack cleanly
+# Stop stack cleanly
 docker compose down
 ```
 
 Endpoints exposed locally:
-- **CloudSentinel Web UI (via Nginx in Docker Compose)**: `http://localhost` (or direct Next.js on `http://localhost:3000`)
+- **CloudSentinel Web UI (Nginx in Docker Compose / Direct Next.js)**: `http://localhost` or `http://localhost:3000`
 - **Backend REST API & OpenAPI Docs**: `http://localhost:8000/api/v1/docs`
-- **Readiness & Prometheus Metrics**: `http://localhost:8000/ready` and `http://localhost:8000/metrics`
-- **OPA Server**: `http://localhost:8181`
-- **Prometheus**: `http://localhost:9090`
-- **Grafana**: `http://localhost:3001` (default admin password in `docker-compose.yml` — change immediately)
+- **Readiness & Prometheus Metrics**: `http://localhost:8000/ready` (`dialect=sqlite`) and `http://localhost:8000/metrics`
+- **OPA Server** (optional in Docker Compose; embedded fallback built-in locally): `http://localhost:8181`
+- **Prometheus & Grafana**: `http://localhost:9090` and `http://localhost:3001`
 
 ### Option 3: Manual Development From Source
 
-1. **Backend API & Optional Celery Workers**:
+1. **Backend API & SQLite**:
    ```bash
    cd backend
    python3 -m venv .venv && source .venv/bin/activate
    pip install -r requirements.txt
-
-   # Uses PostgreSQL when available, or automatically falls back to SQLite (./data/cloudsentinel.db)
-   # when PostgreSQL is not running and DB_FALLBACK_TO_SQLITE=true
    alembic upgrade head
    uvicorn app.main:app --reload --port 8000
-   ```
-   Optional Celery worker and Beat scheduler (when Redis is running):
-   ```bash
-   cd backend
-   celery -A app.workers.celery_app worker --loglevel=info -Q default,scans,notifications,reports
-   celery -A app.workers.celery_app beat --loglevel=info
    ```
 
 2. **Frontend Dashboard**:
@@ -208,46 +193,54 @@ Endpoints exposed locally:
 
 ---
 
-## Makefile Targets & Operational Scripts
+## Makefile Targets & SQLite Operational Scripts
 
 ```bash
 make help            # Show all Makefile targets
+make start           # Interactive check/install/.env wizard and full SQLite launch
+make demo            # Seed Demo Cloud Target and start full stack (SQLite)
+make demo-seed       # Seed/reset Demo Cloud Target data into SQLite database
+make check           # Verify system tools, packages, and .env (--check-only)
 make dev-up          # docker compose up --build -d
 make dev-down        # docker compose down
-make migrate         # Run Alembic migrations in backend/
+make migrate         # Run Alembic SQLite migrations in backend/
 make backend-test    # Run full backend pytest suite
-make frontend-build  # Run Next.js typecheck and production build
-make backup          # Execute PostgreSQL backup (scripts/backup_postgres.sh)
+make frontend-build  # Run Next.js typecheck, lint, and production build
+make backup          # Create compressed online SQLite hot backup in backups/
 ```
 
-PostgreSQL operational scripts in `scripts/`:
-- `bash scripts/backup_postgres.sh` — Create compressed PostgreSQL backup
-- `bash scripts/verify_backup.sh <backup_file>` — Verify backup archive integrity
-- `bash scripts/restore_postgres.sh <backup_file>` — Restore PostgreSQL backup
-- `bash scripts/run_local_postgres_tests.sh` — Run full test suite against a local PostgreSQL instance
+Online SQLite backup, integrity check, and restore utility ([`scripts/sqlite_ops.py`](scripts/sqlite_ops.py)):
+```bash
+python3 scripts/sqlite_ops.py backup
+python3 scripts/sqlite_ops.py verify backups/cloudsentinel_<timestamp>.db.gz
+python3 scripts/sqlite_ops.py restore backups/cloudsentinel_<timestamp>.db.gz
+```
+
+Demo Target standalone CLI seeder ([`scripts/demo_target.py`](scripts/demo_target.py)):
+```bash
+cd backend && PYTHONPATH=. python3 ../scripts/demo_target.py --reset
+```
 
 ---
 
 ## Testing & Verification
 
 ```bash
-# Backend full unit, integration, security, and E2E test suite (runs on PostgreSQL or SQLite fallback)
+# Full backend unit, integration, security, demo target, and E2E test suite (SQLite)
 cd backend && PYTHONPATH=. pytest -v --cov=app
 
-# Focused SQLite fallback & Celery worker verification
-cd backend && PYTHONPATH=. pytest tests/integration/test_sqlite_fallback.py -v
+# Focused SQLite, async background job & Demo Target tests
+cd backend && PYTHONPATH=. pytest tests/integration/test_sqlite_and_background_jobs.py tests/integration/test_demo_target.py -v
 
-# Verify Alembic migrations against SQLite fallback
-cd backend && DB_FALLBACK_TO_SQLITE=true SQLITE_DATABASE_PATH=./data/test_mig.db alembic upgrade head
+# Verify Alembic migrations against SQLite
+cd backend && SQLITE_DATABASE_PATH=./data/test_mig.db alembic upgrade head
 
 # Frontend TypeScript check, Next.js typegen lint, and production build
 cd frontend && npm run typecheck && npm run lint && npm run build
 
-# Validate OPA Rego security policies (when OPA CLI is installed)
+# Validate OPA Rego security policies (optional when OPA CLI is installed)
 opa check ./policies/rego
 ```
-
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for local PostgreSQL setup and contributor testing workflows.
 
 ---
 
@@ -255,18 +248,18 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for local PostgreSQL setup and co
 
 | Guide | Description |
 | :--- | :--- |
-| [Architecture](docs/ARCHITECTURE.md) | Component breakdown, data flows, multi-tenant isolation, worker topology |
+| [Architecture](docs/ARCHITECTURE.md) | Component breakdown, data flows, multi-tenant isolation |
 | [Installation Guide](docs/INSTALLATION.md) | Prerequisites, Docker Compose, local source setup, initial onboarding |
 | [Development Guide](docs/DEVELOPMENT.md) | Local dev workflow, Alembic migrations, custom adapters & tests |
 | [Production Deployment](docs/PRODUCTION_DEPLOYMENT.md) | Secrets hardening, TLS/Nginx, Kubernetes, Helm, Terraform, scaling, monitoring |
 | [API Reference](docs/API.md) | Complete REST API v1 endpoints, permissions, rate limits, examples |
-| [Database Schema](docs/DATABASE_SCHEMA.md) | ER diagram, 38 normalized tables, GIN FTS triggers, retention |
-| [Cloud Integrations](docs/CLOUD_INTEGRATIONS.md) | AWS, Azure, and GCP setup, rotation, health checks |
+| [Database Schema](docs/DATABASE_SCHEMA.md) | ER diagram, 38 normalized tables, search & retention |
+| [Cloud Integrations](docs/CLOUD_INTEGRATIONS.md) | AWS, Azure, GCP, and Demo setup, rotation, health checks |
 | [IAM Permissions](docs/IAM_PERMISSIONS.md) | Least-privilege read-only policies and optional remediation permissions |
-| [Detection Rules](docs/DETECTION_RULES.md) | Full catalog of 35 built-in rules, Rego bundles, custom AST rules |
+| [Detection Rules](docs/DETECTION_RULES.md) | Full catalog of built-in rules, Rego bundles, custom AST rules |
 | [AI Configuration](docs/AI_CONFIGURATION.md) | LLM providers, evidence grounding, prompt-injection & secret protection |
 | [Security Model](docs/SECURITY_MODEL.md) | Crypto envelope, 5-role RBAC matrix, SSRF defenses, audit hash chain |
-| [Backup & Recovery](docs/BACKUP_AND_RECOVERY.md) | PostgreSQL backup/verify/restore runbooks, master key recovery |
+| [Backup & Recovery](docs/BACKUP_AND_RECOVERY.md) | Database backup/verify/restore runbooks, master key recovery |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Diagnostics for auth, cloud validation, remediation blocks, OPA/AI |
 | [Contributing](docs/CONTRIBUTING.md) | Branching, security checklist, and PR verification requirements |
 | [Security Policy](SECURITY.md) | Coordinated vulnerability disclosure process |

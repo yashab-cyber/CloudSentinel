@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import logging
-import socket
 import uuid
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.cloud.base import CloudCredentialValidationError
+from app.adapters.cloud.demo import DemoCloudAdapter
 from app.adapters.cloud.registry import get_cloud_adapter
 from app.api.deps import AuthContext, require_permission
 from app.core.config import get_settings
 from app.core.security import EnvelopeCrypto
 from app.db.base import utcnow
-from app.db.models import CloudAccount, CloudCredential
+from app.db.models import CloudAccount, CloudCredential, ThreatIndicator
 from app.db.session import get_db_session
 from app.schemas.models import (
     CloudAccountCreateRequest,
@@ -32,13 +31,10 @@ logger = logging.getLogger(__name__)
 
 
 async def _run_local_background_scan(account_id: str) -> None:
-    """Execute fallback background scan and log failures without crashing ASGI background worker."""
-    from app.workers.tasks import _scan_account_async
+    """Execute async background scan with transient retries."""
+    from app.workers.tasks import run_cloud_account_scan_background
 
-    try:
-        await _scan_account_async(account_id)
-    except Exception as exc:
-        logger.warning("Local background scan failed for account %s: %s", account_id, exc)
+    await run_cloud_account_scan_background(account_id)
 
 
 @router.get("", response_model=list[CloudAccountResponse])
@@ -128,6 +124,133 @@ async def connect_cloud_account(
     return account
 
 
+@router.post("/demo-target", status_code=status.HTTP_201_CREATED)
+async def launch_demo_cloud_target(
+    reset: bool = Query(default=False, description="Reset simulated demo cloud state back to vulnerable baseline"),
+    enable_remediation: bool = Query(
+        default=False,
+        description="Set demo account access_mode to read_write for testing sandbox remediation",
+    ),
+    ctx: AuthContext = Depends(require_permission("cloud:write")),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Provision/refresh and immediately scan a realistic Demo Sandbox Cloud Target."""
+    from app.services.rbac import role_has_permission
+
+    if not role_has_permission(ctx.role_name, "cloud:scan"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Permission 'cloud:scan' required for role '{ctx.role_name}'.",
+        )
+    account_identifier = f"demo-{str(ctx.organization_id)[:8]}"
+    desired_access_mode = "read_write" if enable_remediation else "read_only"
+
+    account = (
+        await db.execute(
+            select(CloudAccount).where(
+                CloudAccount.organization_id == ctx.organization_id,
+                CloudAccount.provider == "demo",
+                CloudAccount.account_identifier == account_identifier,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if reset:
+        DemoCloudAdapter.reset_state(account_identifier)
+
+    if account is None:
+        account = CloudAccount(
+            organization_id=ctx.organization_id,
+            name="Demo Sandbox Cloud Target",
+            provider="demo",
+            account_identifier=account_identifier,
+            auth_mode="demo_sandbox",
+            access_mode=desired_access_mode,
+            regions=["us-east-1", "us-west-2"],
+            status="pending_validation",
+        )
+        db.add(account)
+        await db.flush()
+
+        encrypted = EnvelopeCrypto().encrypt_json(
+            {"auth_mode": "demo_sandbox", "sandbox": True},
+            aad=str(ctx.organization_id),
+        )
+        db.add(
+            CloudCredential(
+                organization_id=ctx.organization_id,
+                cloud_account_id=account.id,
+                credential_type="demo_sandbox",
+                encrypted_payload=encrypted,
+                key_version=get_settings().credential_key_version,
+                is_active=True,
+            )
+        )
+        await db.flush()
+    elif enable_remediation and account.access_mode != "read_write":
+        account.access_mode = "read_write"
+
+    # Seed matching IOC for the simulated attack chain if not already registered
+    existing_ioc = (
+        await db.execute(
+            select(ThreatIndicator).where(
+                ThreatIndicator.organization_id == ctx.organization_id,
+                ThreatIndicator.indicator_type == "ip",
+                ThreatIndicator.indicator_value == "198.51.100.77",
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_ioc is None:
+        db.add(
+            ThreatIndicator(
+                organization_id=ctx.organization_id,
+                indicator_type="ip",
+                indicator_value="198.51.100.77",
+                source_name="Demo Sandbox Threat Feed",
+                confidence=0.95,
+                severity="critical",
+                description="Simulated suspicious TOR exit IP used in demo attack telemetry.",
+                tags=["demo", "tor-exit", "credential-abuse"],
+            )
+        )
+        await db.flush()
+
+    summary = await ScanOrchestrator().scan_cloud_account(db, account)
+    await record_audit_event(
+        db,
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        actor_email=ctx.user.email,
+        action="cloud_account.demo_target_scanned",
+        resource_type="cloud_account",
+        resource_id=str(account.id),
+        ip_address=ctx.client_ip,
+        details={
+            "reset": reset,
+            "discovered_assets": summary.discovered_assets,
+            "open_findings": summary.open_findings,
+            "incidents_correlated": summary.incidents_correlated,
+        },
+    )
+    await db.flush()
+    return {
+        "account": CloudAccountResponse.model_validate(account),
+        "scan": {
+            "cloud_account_id": str(summary.cloud_account_id),
+            "status": summary.status,
+            "discovered_assets": summary.discovered_assets,
+            "created_assets": summary.created_assets,
+            "updated_assets": summary.updated_assets,
+            "events_ingested": summary.events_ingested,
+            "anomalous_events": summary.anomalous_events,
+            "open_findings": summary.open_findings,
+            "resolved_findings": summary.resolved_findings,
+            "incidents_correlated": summary.incidents_correlated,
+            "posture_score": summary.posture_score,
+        },
+    }
+
+
 @router.get("/{account_id}", response_model=CloudAccountResponse)
 async def get_cloud_account(
     account_id: uuid.UUID,
@@ -197,27 +320,14 @@ async def validate_cloud_account(
     }
 
 
-def _is_broker_reachable(broker_url: str) -> bool:
-    """Quickly verify whether the configured Celery broker accepts TCP connections."""
-    if broker_url.startswith("memory://"):
-        return True
-    parsed = urlparse(broker_url)
-    host = parsed.hostname
-    if not host:
-        return False
-    port = parsed.port or 6379
-    try:
-        with socket.create_connection((host, port), timeout=0.5):
-            return True
-    except OSError:
-        return False
-
-
 @router.post("/{account_id}/scan")
 async def trigger_cloud_account_scan(
     account_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    async_mode: bool = Query(default=False, description="Dispatch scan asynchronously to Celery worker queue"),
+    async_mode: bool = Query(
+        default=False,
+        description="Dispatch scan asynchronously via built-in FastAPI background worker",
+    ),
     ctx: AuthContext = Depends(require_permission("cloud:scan")),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -233,11 +343,7 @@ async def trigger_cloud_account_scan(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cloud account not found.")
 
     if async_mode:
-        from app.workers.tasks import run_cloud_account_scan
-
-        cfg = get_settings()
-        use_celery = cfg.celery_task_always_eager or _is_broker_reachable(cfg.celery_broker_url)
-        task_id = str(uuid.uuid4()) if use_celery else f"local-bg-{uuid.uuid4().hex[:12]}"
+        task_id = f"bg-{uuid.uuid4().hex[:12]}"
         await record_audit_event(
             db,
             organization_id=ctx.organization_id,
@@ -248,12 +354,9 @@ async def trigger_cloud_account_scan(
             resource_id=str(acct.id),
             details={"task_id": task_id},
         )
-        # Release any SQLite/PG write lock before dispatching background or eager-thread work.
+        # Release SQLite write lock before running background task coroutine.
         await db.commit()
-        if use_celery:
-            run_cloud_account_scan.apply_async(args=[str(acct.id)], task_id=task_id)
-        else:
-            background_tasks.add_task(_run_local_background_scan, str(acct.id))
+        background_tasks.add_task(_run_local_background_scan, str(acct.id))
         return {
             "cloud_account_id": str(acct.id),
             "status": "queued",
@@ -420,4 +523,6 @@ async def delete_cloud_account(
         resource_type="cloud_account",
         resource_id=str(acct.id),
     )
+    if acct.provider == "demo":
+        DemoCloudAdapter.reset_state(acct.account_identifier)
     await db.delete(acct)

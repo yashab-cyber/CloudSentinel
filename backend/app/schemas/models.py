@@ -118,7 +118,7 @@ class MemberRoleUpdateRequest(BaseModel):
 
 class CloudAccountCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=200)
-    provider: Literal["aws", "azure", "gcp"]
+    provider: Literal["aws", "azure", "gcp", "demo"]
     account_identifier: str = Field(min_length=2, max_length=255)
     auth_mode: str = Field(min_length=2, max_length=64)
     access_mode: Literal["read_only", "read_write"] = "read_only"
@@ -174,7 +174,7 @@ class CustomRuleCreateRequest(BaseModel):
     rule_code: str = Field(min_length=3, max_length=120)
     name: str = Field(min_length=3, max_length=255)
     description: str = Field(min_length=5)
-    provider: Literal["aws", "azure", "gcp", "multi"]
+    provider: Literal["aws", "azure", "gcp", "demo", "multi"]
     affected_resource_types: list[str] = Field(min_length=1)
     risk_category: Literal["storage", "iam", "network", "compute", "database", "logging"]
     severity: Literal["critical", "high", "medium", "low", "informational"]
@@ -218,7 +218,7 @@ class FindingResponse(ORMModel):
 
 class CloudEventIngestItem(BaseModel):
     event_dedup_key: str
-    provider: Literal["aws", "azure", "gcp"]
+    provider: Literal["aws", "azure", "gcp", "demo"]
     region: str = "global"
     event_time: datetime
     event_type: str

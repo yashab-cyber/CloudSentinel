@@ -1,12 +1,11 @@
-"""SQLAlchemy declarative base and dialect-portable column type definitions."""
+"""SQLAlchemy declarative base and SQLite-compatible column type definitions."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, MetaData, Text, TypeDecorator, Uuid
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy import JSON, DateTime, MetaData, TypeDecorator, Uuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 NAMING_CONVENTION = {
@@ -19,7 +18,7 @@ NAMING_CONVENTION = {
 
 
 class UTCDateTime(TypeDecorator):
-    """Timezone-aware UTC DateTime portable across PostgreSQL and SQLite."""
+    """Timezone-aware UTC DateTime stored cleanly in SQLite."""
 
     impl = DateTime(timezone=True)
     cache_ok = True
@@ -39,8 +38,7 @@ class UTCDateTime(TypeDecorator):
         return value.astimezone(timezone.utc)
 
 
-JSON_TYPE = JSONB().with_variant(JSON(), "sqlite")
-TSVECTOR_TYPE = TSVECTOR().with_variant(Text(), "sqlite")
+JSON_TYPE = JSON()
 
 
 def utcnow() -> datetime:

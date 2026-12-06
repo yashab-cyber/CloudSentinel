@@ -48,6 +48,7 @@ export function ProviderBadge({ provider }: { provider: string }) {
     aws: "border-amber-500/30 bg-amber-950/40 text-amber-300",
     azure: "border-blue-500/30 bg-blue-950/40 text-blue-300",
     gcp: "border-cyan-500/30 bg-cyan-950/40 text-cyan-300",
+    demo: "border-purple-500/30 bg-purple-950/40 text-purple-300",
     multi: "border-slate-500/30 bg-slate-900 text-slate-300",
   };
   return (
